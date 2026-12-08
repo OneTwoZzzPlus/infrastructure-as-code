@@ -1,6 +1,33 @@
-#SPDX-License-Identifier: MIT-0
 ---
-- hosts: localhost
-  remote_user: root
+- name: Установка и smoke-test роли OpenSearch
+  hosts: opensearch
+  become: true
+
   roles:
-    - roles/opensearch
+    - role: opensearch
+
+  post_tasks:
+    - name: Проверка ответа REST API и версии
+      ansible.builtin.uri:
+        url: "{{ opensearch_api_url }}"
+        method: GET
+        return_content: true
+        status_code: 200
+      register: opensearch_test_response
+      retries: "{{ opensearch_api_retries }}"
+      delay: "{{ opensearch_api_delay }}"
+      until: opensearch_test_response.status | default(0) == 200
+
+    - name: Проверка single-node cluster health
+      ansible.builtin.uri:
+        url: "{{ opensearch_api_url }}/_cluster/health"
+        method: GET
+        return_content: true
+        status_code: 200
+      register: opensearch_health_response
+
+    - name: Проверка результата smoke-test
+      ansible.builtin.assert:
+        that:
+          - opensearch_test_response.json.version.number == opensearch_version
+          - opensearch_health_response.json.number_of_nodes | int == 1
