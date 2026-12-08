@@ -1,0 +1,7 @@
+# Managed by Ansible. Local changes will be overwritten.
+server.host: {{ opensearch_dashboards_server_host | to_json }}
+server.port: {{ opensearch_dashboards_server_port }}
+
+opensearch.hosts:
+  - {{ opensearch_dashboards_opensearch_url | to_json }}
+

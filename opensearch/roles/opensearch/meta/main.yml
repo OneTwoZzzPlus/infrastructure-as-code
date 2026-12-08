@@ -1,0 +1,17 @@
+---
+galaxy_info:
+  role_name: opensearch
+  author: Ivan Sakulin (OneTwoZzzPlus)
+  description: Install and configure OpenSearch and OpenSearch Dashboards on single-node mode
+  license: MIT
+  min_ansible_version: "2.15"
+  platforms:
+    - name: Ubuntu
+      versions:
+        - noble
+  galaxy_tags:
+    - opensearch
+    - dashboards
+    - database
+    - search
+dependencies: []

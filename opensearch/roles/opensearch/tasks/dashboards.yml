@@ -1,0 +1,92 @@
+---
+- name: Установка OpenSearch Dashboards из официального tar-архива
+  block:
+    - name: Получение сведений о каталоге Dashboards нужной версии
+      ansible.builtin.stat:
+        path: "{{ _opensearch_install_parent }}/opensearch-dashboards-{{ opensearch_dashboards_version }}/bin/opensearch-dashboards"
+      register: _opensearch_dashboards_install_dir_stat
+
+    - name: Получение архива OpenSearch Dashboards
+      ansible.builtin.get_url:
+        url: "{{ opensearch_download_base_url }}/opensearch-dashboards/{{ opensearch_dashboards_version }}/opensearch-dashboards-{{ opensearch_dashboards_version }}-linux-{{ _opensearch_arch_map[ansible_facts.architecture] }}.tar.gz"
+        checksum: "sha512:{{ opensearch_download_base_url }}/opensearch-dashboards/{{ opensearch_dashboards_version }}/opensearch-dashboards-{{ opensearch_dashboards_version }}-linux-{{ _opensearch_arch_map[ansible_facts.architecture] }}.tar.gz.sha512"
+        dest: "{{ _opensearch_cache_dir }}/opensearch-dashboards-{{ opensearch_dashboards_version }}-linux-{{ _opensearch_arch_map[ansible_facts.architecture] }}.tar.gz"
+        mode: "0644"
+        timeout: "{{ opensearch_download_timeout }}"
+      when: not _opensearch_dashboards_install_dir_stat.stat.exists
+
+    - name: Распаковка OpenSearch Dashboards
+      ansible.builtin.unarchive:
+        src: "{{ _opensearch_cache_dir }}/opensearch-dashboards-{{ opensearch_dashboards_version }}-linux-{{ _opensearch_arch_map[ansible_facts.architecture] }}.tar.gz"
+        dest: "{{ _opensearch_install_parent }}"
+        remote_src: true
+        creates: "{{ _opensearch_install_parent }}/opensearch-dashboards-{{ opensearch_dashboards_version }}/bin/opensearch-dashboards"
+      when: not _opensearch_dashboards_install_dir_stat.stat.exists
+
+    - name: Назначение прав на файлы Dashboards
+      ansible.builtin.file:
+        path: "{{ _opensearch_install_parent }}/opensearch-dashboards-{{ opensearch_dashboards_version }}"
+        state: directory
+        owner: "{{ _opensearch_dashboards_user }}"
+        group: "{{ _opensearch_dashboards_group }}"
+        recurse: true
+
+    - name: Создание стабильной ссылки на Dashboards
+      ansible.builtin.file:
+        src: "{{ _opensearch_install_parent }}/opensearch-dashboards-{{ opensearch_dashboards_version }}"
+        dest: "{{ _opensearch_dashboards_current_dir }}"
+        state: link
+        force: true
+      notify: Перезапуск OpenSearch Dashboards
+
+    - name: Проверка наличия Security plugin в OpenSearch Dashboards
+      ansible.builtin.stat:
+        path: "{{ _opensearch_dashboards_current_dir }}/plugins/securityDashboards"
+      register: _opensearch_dashboards_security_plugin
+
+    - name: Удаление Security plugin из OpenSearch Dashboards
+      ansible.builtin.command:
+        argv:
+          - "{{ _opensearch_dashboards_current_dir }}/bin/opensearch-dashboards-plugin"
+          - remove
+          - securityDashboards
+      become_user: "{{ _opensearch_dashboards_user }}"
+      when: _opensearch_dashboards_security_plugin.stat.exists
+      changed_when: true
+      notify: Перезапуск OpenSearch Dashboards
+
+    - name: Удаление временного архива OpenSearch Dashboards
+      ansible.builtin.file:
+        path: "{{ _opensearch_cache_dir }}/opensearch-dashboards-{{ opensearch_dashboards_version }}-linux-{{ _opensearch_arch_map[ansible_facts.architecture] }}.tar.gz"
+        state: absent
+  when: not ansible_check_mode
+
+- name: Генерация конфигурации OpenSearch Dashboards
+  ansible.builtin.template:
+    src: opensearch_dashboards.yml.j2
+    dest: "{{ _opensearch_dashboards_config_dir }}/opensearch_dashboards.yml"
+    owner: root
+    group: "{{ _opensearch_dashboards_group }}"
+    mode: "0640"
+  notify: Перезапуск OpenSearch Dashboards
+
+- name: Установка systemd unit OpenSearch Dashboards
+  ansible.builtin.template:
+    src: opensearch-dashboards.service.j2
+    dest: /etc/systemd/system/opensearch-dashboards.service
+    owner: root
+    group: root
+    mode: "0644"
+  notify:
+    - Перечитывание конфигурации systemd
+    - Перезапуск OpenSearch Dashboards
+
+- name: Применение накопленных изменений Dashboards до запуска
+  ansible.builtin.meta: flush_handlers
+
+- name: Включение и запуск OpenSearch Dashboards
+  ansible.builtin.systemd_service:
+    name: opensearch-dashboards.service
+    enabled: true
+    state: started
+  when: not ansible_check_mode

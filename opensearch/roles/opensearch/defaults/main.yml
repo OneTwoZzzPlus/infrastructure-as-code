@@ -1,0 +1,30 @@
+---
+# Релизы OpenSearch и Dashboards
+opensearch_version: "3.8.0"
+opensearch_dashboards_version: "{{ opensearch_version }}"
+opensearch_download_base_url: "https://artifacts.opensearch.org/releases/bundle"
+opensearch_download_timeout: 600
+
+# Параметры узла OpenSearch
+opensearch_cluster_name: "opensearch-single-node"
+opensearch_node_name: "{{ inventory_hostname }}"
+opensearch_network_host: "127.0.0.1"
+opensearch_http_port: 9200
+opensearch_transport_port: 9300
+opensearch_heap_size: "2g"
+opensearch_vm_max_map_count: 262144
+
+# Пути к данным и журналам
+opensearch_data_dir: "/var/lib/opensearch"
+opensearch_log_dir: "/var/log/opensearch"
+
+# Настройки OpenSearch Dashboards
+opensearch_dashboards_server_host: "127.0.0.1"
+opensearch_dashboards_server_port: 5601
+opensearch_dashboards_opensearch_url: "http://{{ opensearch_network_host }}:{{ opensearch_http_port }}"
+
+# Проверка готовности OpenSearch
+opensearch_api_url: "http://{{ opensearch_network_host }}:{{ opensearch_http_port }}"
+opensearch_api_retries: 30
+opensearch_api_delay: 5
+opensearch_api_timeout: 5

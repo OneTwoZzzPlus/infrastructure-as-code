@@ -1,0 +1,118 @@
+---
+- name: Установка OpenSearch из официального tar-архива
+  block:
+    - name: Получение сведений о каталоге OpenSearch нужной версии
+      ansible.builtin.stat:
+        path: "{{ _opensearch_install_parent }}/opensearch-{{ opensearch_version }}/bin/opensearch"
+      register: _opensearch_install_dir_stat
+
+    - name: Получение архива OpenSearch с проверкой SHA512
+      ansible.builtin.get_url:
+        url: "{{ opensearch_download_base_url }}/opensearch/{{ opensearch_version }}/opensearch-{{ opensearch_version }}-linux-{{ _opensearch_arch_map[ansible_facts.architecture] }}.tar.gz"
+        checksum: "sha512:{{ opensearch_download_base_url }}/opensearch/{{ opensearch_version }}/opensearch-{{ opensearch_version }}-linux-{{ _opensearch_arch_map[ansible_facts.architecture] }}.tar.gz.sha512"
+        dest: "{{ _opensearch_cache_dir }}/opensearch-{{ opensearch_version }}-linux-{{ _opensearch_arch_map[ansible_facts.architecture] }}.tar.gz"
+        mode: "0644"
+        timeout: "{{ opensearch_download_timeout }}"
+      when: not _opensearch_install_dir_stat.stat.exists
+
+    - name: Распаковка OpenSearch с владельцем сервисного пользователя
+      ansible.builtin.unarchive:
+        src: "{{ _opensearch_cache_dir }}/opensearch-{{ opensearch_version }}-linux-{{ _opensearch_arch_map[ansible_facts.architecture] }}.tar.gz"
+        dest: "{{ _opensearch_install_parent }}"
+        remote_src: true
+        owner: "{{ _opensearch_service_user }}"
+        group: "{{ _opensearch_service_group }}"
+        creates: "{{ _opensearch_install_parent }}/opensearch-{{ opensearch_version }}/bin/opensearch"
+      when: not _opensearch_install_dir_stat.stat.exists
+
+    - name: Назначение сервисного пользователя владельцем дистрибутива OpenSearch
+      ansible.builtin.file:
+        path: "{{ _opensearch_install_parent }}/opensearch-{{ opensearch_version }}"
+        state: directory
+        owner: "{{ _opensearch_service_user }}"
+        group: "{{ _opensearch_service_group }}"
+        recurse: true
+
+    - name: Создание стабильной ссылки на OpenSearch
+      ansible.builtin.file:
+        src: "{{ _opensearch_install_parent }}/opensearch-{{ opensearch_version }}"
+        dest: "{{ _opensearch_current_dir }}"
+        state: link
+        owner: "{{ _opensearch_service_user }}"
+        group: "{{ _opensearch_service_group }}"
+        force: true
+      notify: Перезапуск OpenSearch
+
+    - name: Создание каталога GC-логов OpenSearch
+      ansible.builtin.file:
+        path: "{{ _opensearch_current_dir }}/logs"
+        state: directory
+        owner: "{{ _opensearch_service_user }}"
+        group: "{{ _opensearch_service_group }}"
+        mode: "0750"
+
+    - name: Удаление временного архива OpenSearch
+      ansible.builtin.file:
+        path: "{{ _opensearch_cache_dir }}/opensearch-{{ opensearch_version }}-linux-{{ _opensearch_arch_map[ansible_facts.architecture] }}.tar.gz"
+        state: absent
+  when: not ansible_check_mode
+
+- name: Конфигурация OpenSearch
+  block:
+    - name: Установка переменных окружения OpenSearch
+      ansible.builtin.template:
+        src: opensearch.env.j2
+        dest: "{{ _opensearch_env_file }}"
+        owner: root
+        group: root
+        mode: "0644"
+      notify: Перезапуск OpenSearch
+
+    - name: Создание каталога дополнительных JVM-параметров
+      ansible.builtin.file:
+        path: "{{ _opensearch_config_dir }}/jvm.options.d"
+        state: directory
+        owner: "{{ _opensearch_service_user }}"
+        group: "{{ _opensearch_service_group }}"
+        mode: "0750"
+      when: not ansible_check_mode
+
+    - name: Настройка размера JVM heap
+      ansible.builtin.template:
+        src: jvm-heap.options.j2
+        dest: "{{ _opensearch_config_dir }}/jvm.options.d/heap.options"
+        owner: "{{ _opensearch_service_user }}"
+        group: "{{ _opensearch_service_group }}"
+        mode: "0640"
+      notify: Перезапуск OpenSearch
+      when: not ansible_check_mode
+
+    - name: Генерация конфигурации OpenSearch
+      ansible.builtin.template:
+        src: opensearch.yml.j2
+        dest: "{{ _opensearch_config_dir }}/opensearch.yml"
+        owner: "{{ _opensearch_service_user }}"
+        group: "{{ _opensearch_service_group }}"
+        mode: "0640"
+      notify: Перезапуск OpenSearch
+
+    - name: Установка systemd unit OpenSearch
+      ansible.builtin.template:
+        src: opensearch.service.j2
+        dest: /etc/systemd/system/opensearch.service
+        owner: root
+        group: root
+        mode: "0644"
+      notify:
+        - Перечитывание конфигурации systemd
+        - Перезапуск OpenSearch
+
+- name: Применение накопленных изменений OpenSearch до запуска
+  ansible.builtin.meta: flush_handlers
+
+- name: Включение и запуск OpenSearch
+  ansible.builtin.systemd_service:
+    name: opensearch.service
+    enabled: true
+    state: started
+  when: not ansible_check_mode

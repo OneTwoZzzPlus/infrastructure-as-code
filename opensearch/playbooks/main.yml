@@ -1,0 +1,7 @@
+---
+- name: Установка OpenSearch + Dashboards
+  hosts: opensearch
+  become: true
+
+  roles:
+    - opensearch

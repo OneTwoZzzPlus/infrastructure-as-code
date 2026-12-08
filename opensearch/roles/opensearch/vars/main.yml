@@ -1,0 +1,16 @@
+---
+_opensearch_arch_map:
+  x86_64: x64
+  aarch64: arm64
+
+_opensearch_install_parent: "/opt"
+_opensearch_current_dir: "/opt/opensearch"
+_opensearch_dashboards_current_dir: "/opt/opensearch-dashboards"
+_opensearch_config_dir: "/opt/opensearch/config"
+_opensearch_dashboards_config_dir: "/etc/opensearch-dashboards"
+_opensearch_env_file: "/etc/default/opensearch"
+_opensearch_cache_dir: "/var/cache/opensearch-ansible"
+_opensearch_service_user: "opensearch"
+_opensearch_service_group: "opensearch"
+_opensearch_dashboards_user: "opensearch-dashboards"
+_opensearch_dashboards_group: "opensearch-dashboards"

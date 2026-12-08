@@ -1,0 +1,19 @@
+# Managed by Ansible. Local changes will be overwritten.
+cluster.name: {{ opensearch_cluster_name | to_json }}
+node.name: {{ opensearch_node_name | to_json }}
+
+# A single-node lab cluster does not need discovery seed hosts.
+discovery.type: single-node
+
+network.host: {{ opensearch_network_host | to_json }}
+http.port: {{ opensearch_http_port }}
+transport.port: {{ opensearch_transport_port }}
+
+path.data: {{ opensearch_data_dir | to_json }}
+path.logs: {{ opensearch_log_dir | to_json }}
+
+# The systemd unit grants an unlimited memlock limit.
+bootstrap.memory_lock: true
+
+# Security is disabled for this isolated training VM only.
+plugins.security.disabled: true

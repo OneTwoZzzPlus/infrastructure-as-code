@@ -1,0 +1,26 @@
+---
+- name: Применение уведомлённых изменений перед проверкой
+  ansible.builtin.meta: flush_handlers
+
+- name: Ожидание готовности OpenSearch через REST API
+  ansible.builtin.uri:
+    url: "{{ opensearch_api_url }}"
+    method: GET
+    return_content: true
+    status_code: 200
+    timeout: "{{ opensearch_api_timeout }}"
+  register: _opensearch_api_check
+  until: _opensearch_api_check.status | default(0) == 200
+  retries: "{{ opensearch_api_retries }}"
+  delay: "{{ opensearch_api_delay }}"
+  when: not ansible_check_mode
+
+- name: Проверка версии OpenSearch через API
+  ansible.builtin.assert:
+    that:
+      - _opensearch_api_check.json.version.number == opensearch_version
+    fail_msg: >-
+      REST API ответил, но версия OpenSearch не совпадает с заданной.
+      Ожидалась {{ opensearch_version }}, получена
+      {{ _opensearch_api_check.json.version.number | default('неизвестно') }}.
+  when: not ansible_check_mode
