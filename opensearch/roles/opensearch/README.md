@@ -1,38 +1,56 @@
-Role Name
-=========
+# OpenSearch
 
-A brief description of the role goes here.
+Роль `opensearch` устанавливает OpenSearch и OpenSearch Dashboards из официальных tar-архивов, настраивает их для режима `single-node`, создаёт systemd-сервисы, включает автозапуск и проверяет готовность OpenSearch через REST API.
 
-Requirements
-------------
+## Requirements
 
-Any pre-requisites that may not be covered by Ansible itself or the role should be mentioned here. For instance, if the role uses the EC2 module, it may be a good idea to mention in this section that the boto package is required.
+- Целевая система: Ubuntu 24.04 LTS.
+- Ansible Core 2.15 или новее.
+- Python 3 на целевой машине и права `become: true`.
+- Доступ целевой машины к репозиториям Ubuntu и `artifacts.opensearch.org`.
 
-Role Variables
---------------
+## Role Variables
 
-A description of the settable variables for this role should go here, including any variables that are in defaults/main.yml, vars/main.yml, and any variables that can/should be set via parameters to the role. Any variables that are read from other roles and/or the global scope (ie. hostvars, group vars, etc.) should be mentioned here as well.
+Основные пользовательские параметры задаются в `defaults/main.yml`:
 
-Dependencies
-------------
+| Переменная                          | По умолчанию               | Назначение                                       |
+| ----------------------------------- | -------------------------- | ------------------------------------------------ |
+| `opensearch_version`                | `3.8.0`                    | Версия OpenSearch                                |
+| `opensearch_dashboards_version`     | `{{ opensearch_version }}` | Версия Dashboards; должна совпадать с OpenSearch |
+| `opensearch_network_host`           | `127.0.0.1`                | Адрес прослушивания OpenSearch                   |
+| `opensearch_http_port`              | `9200`                     | Порт REST API OpenSearch                         |
+| `opensearch_dashboards_server_host` | `127.0.0.1`                | Адрес прослушивания Dashboards                   |
+| `opensearch_dashboards_server_port` | `5601`                     | HTTP-порт Dashboards                             |
+| `opensearch_heap_size`              | `2g`                       | Размер JVM heap                                  |
+| `opensearch_data_dir`               | `/var/lib/opensearch`      | Каталог данных                                   |
+| `opensearch_log_dir`                | `/var/log/opensearch`      | Каталог журналов                                 |
+| `opensearch_vm_max_map_count`       | `262144`                   | Системный параметр `vm.max_map_count`            |
+| `opensearch_api_retries`            | `30`                       | Количество попыток проверки API                  |
+| `opensearch_api_delay`              | `5`                        | Пауза между попытками, секунд                    |
 
-A list of other roles hosted on Galaxy should go here, plus any details in regards to parameters that may need to be set for other roles, or variables that are used from other roles.
+Остальные параметры загрузки и проверки API также доступны в `defaults/main.yml`. Для конкретного окружения значения можно переопределять через `group_vars`. Например, в `inventory/dev/group_vars/all.yml` адреса прослушивания заданы как `192.168.56.10`, чтобы сервисы были доступны с управляющей машины.
 
-Example Playbook
-----------------
+`vars/main.yml` содержит внутренние переменные роли (пути установки, системные пользователи и соответствие архитектур). Их не предполагается переопределять при обычном использовании роли.
 
-Including an example of how to use your role (for instance, with variables passed in as parameters) is always nice for users too:
+## Dependencies
 
-    - hosts: servers
-      roles:
-         - { role: username.rolename, x: 42 }
+Внешние роли Ansible Galaxy не требуются.
 
-License
--------
+## Example Playbook
 
-BSD
+```yaml
+---
+- name: Установка OpenSearch и Dashboards
+  hosts: opensearch
+  become: true
+  roles:
+      - role: opensearch
+```
 
-Author Information
-------------------
+## License
 
-An optional section for the role authors to include contact information, or a website (HTML is not allowed).
+MIT
+
+## Author Information
+
+Учебная роль для лабораторной работы по Ansible от Ivan Sakulin (OneTwoZzzPlus)

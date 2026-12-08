@@ -1,3 +1,17 @@
-#SPDX-License-Identifier: MIT-0
 ---
-# handlers file for roles/opensearch
+- name: Перечитывание конфигурации systemd
+  ansible.builtin.systemd:
+    daemon_reload: true
+  when: not ansible_check_mode
+
+- name: Перезапуск OpenSearch
+  ansible.builtin.systemd:
+    name: opensearch.service
+    state: restarted
+  when: not ansible_check_mode
+
+- name: Перезапуск OpenSearch Dashboards
+  ansible.builtin.systemd:
+    name: opensearch-dashboards.service
+    state: restarted
+  when: not ansible_check_mode

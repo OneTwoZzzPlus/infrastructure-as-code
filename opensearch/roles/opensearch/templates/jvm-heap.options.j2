@@ -1,0 +1,4 @@
+# {{ ansible_managed }}
+# Override only the heap sizes; retain all JVM defaults shipped by OpenSearch.
+-Xms{{ opensearch_heap_size }}
+-Xmx{{ opensearch_heap_size }}

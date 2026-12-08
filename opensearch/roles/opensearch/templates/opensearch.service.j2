@@ -1,0 +1,25 @@
+[Unit]
+Description=OpenSearch search engine
+Documentation=https://docs.opensearch.org/
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=simple
+User={{ _opensearch_service_user }}
+Group={{ _opensearch_service_group }}
+EnvironmentFile=-{{ _opensearch_env_file }}
+WorkingDirectory={{ _opensearch_current_dir }}
+ExecStart={{ _opensearch_current_dir }}/bin/opensearch
+Restart=on-failure
+RestartSec=10
+TimeoutStartSec=180
+TimeoutStopSec=180
+LimitNOFILE=65536
+LimitNPROC=4096
+LimitMEMLOCK=infinity
+KillSignal=SIGTERM
+SuccessExitStatus=143
+
+[Install]
+WantedBy=multi-user.target

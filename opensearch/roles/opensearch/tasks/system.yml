@@ -1,0 +1,129 @@
+---
+- name: Проверка целевой платформы и параметров релиза
+  ansible.builtin.assert:
+    that:
+      - ansible_facts.distribution == "Ubuntu"
+      - ansible_facts.distribution_version is version("24.04", "==")
+      - ansible_facts.architecture in _opensearch_arch_map
+      - opensearch_heap_size is match("^[1-9][0-9]*[mMgG]$")
+      - opensearch_http_port | int >= 1
+      - opensearch_http_port | int <= 65535
+      - opensearch_dashboards_server_port | int >= 1
+      - opensearch_dashboards_server_port | int <= 65535
+      - opensearch_api_retries | int > 0
+      - opensearch_api_delay | int >= 0
+    fail_msg: >-
+      Роль рассчитана на Ubuntu 24.04 с архитектурой x86_64 или aarch64.
+      Значения heap задаётся, например, как 1g или 2048m.
+
+- name: Установка системных утилит
+  ansible.builtin.apt:
+    name:
+      - ca-certificates
+      - curl
+      - tar
+      - gzip
+    state: present
+    update_cache: true
+    cache_valid_time: 3600
+
+- name: Подготовка системных пользователей
+  block:
+    - name: Создание группы OpenSearch
+      ansible.builtin.group:
+        name: "{{ _opensearch_service_group }}"
+        system: true
+        state: present
+
+    - name: Создание пользователя OpenSearch
+      ansible.builtin.user:
+        name: "{{ _opensearch_service_user }}"
+        group: "{{ _opensearch_service_group }}"
+        system: true
+        create_home: false
+        shell: /usr/sbin/nologin
+        state: present
+
+    - name: Создание группы OpenSearch Dashboards
+      ansible.builtin.group:
+        name: "{{ _opensearch_dashboards_group }}"
+        system: true
+        state: present
+
+    - name: Создание пользователя OpenSearch Dashboards
+      ansible.builtin.user:
+        name: "{{ _opensearch_dashboards_user }}"
+        group: "{{ _opensearch_dashboards_group }}"
+        system: true
+        create_home: false
+        home: /var/lib/opensearch-dashboards
+        shell: /usr/sbin/nologin
+        state: present
+
+- name: Настройка vm.max_map_count
+  block:
+    - name: Создание постоянной настройки vm.max_map_count
+      ansible.builtin.template:
+        src: 99-opensearch.conf.j2
+        dest: /etc/sysctl.d/99-opensearch.conf
+        owner: root
+        group: root
+        mode: "0644"
+
+    - name: Чтение текущего vm.max_map_count
+      ansible.builtin.command:
+        argv:
+          - sysctl
+          - -n
+          - vm.max_map_count
+      register: _opensearch_current_map_count
+      changed_when: false
+      check_mode: false
+
+    - name: Применение vm.max_map_count без перезагрузки
+      ansible.builtin.command:
+        argv:
+          - sysctl
+          - -w
+          - "vm.max_map_count={{ opensearch_vm_max_map_count }}"
+      when: _opensearch_current_map_count.stdout | int != opensearch_vm_max_map_count | int
+      changed_when: true
+
+- name: Создание каталогов данных, журналов, конфигурации и кэша
+  ansible.builtin.file:
+    path: "{{ item.path }}"
+    state: directory
+    owner: "{{ item.owner }}"
+    group: "{{ item.group }}"
+    mode: "{{ item.mode }}"
+  loop:
+    - {
+        path: "{{ opensearch_data_dir }}",
+        owner: "{{ _opensearch_service_user }}",
+        group: "{{ _opensearch_service_group }}",
+        mode: "0750",
+      }
+    - {
+        path: "{{ opensearch_log_dir }}",
+        owner: "{{ _opensearch_service_user }}",
+        group: "{{ _opensearch_service_group }}",
+        mode: "0750",
+      }
+    - {
+        path: "{{ _opensearch_dashboards_config_dir }}",
+        owner: root,
+        group: "{{ _opensearch_dashboards_group }}",
+        mode: "0750",
+      }
+    - {
+        path: "/var/lib/opensearch-dashboards",
+        owner: "{{ _opensearch_dashboards_user }}",
+        group: "{{ _opensearch_dashboards_group }}",
+        mode: "0750",
+      }
+    - {
+        path: "{{ _opensearch_cache_dir }}",
+        owner: root,
+        group: root,
+        mode: "0755",
+      }
