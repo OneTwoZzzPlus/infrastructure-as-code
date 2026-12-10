@@ -523,6 +523,12 @@ vault_cluster_admin_password: "ClusterPassword"
 htpasswd -bnBC 12 "" 'AdminPassword' | tr -d ':\n';echo
 ```
 
+Генерируем пароли.
+
+```bash
+for user in logs_writer logs_reader cluster_admin; do printf 'vault_%s_password: "%s"\n' "$user" "$(openssl rand -base64 48)"; done
+```
+
 Записываем пароль от Vault.
 
 ```bash
@@ -547,7 +553,9 @@ ansible-vault encrypt inventory/dev/group_vars/opensearch/vault.yml
 ---
 opensearch_admin_password: "{{ vault_admin_password }}"
 opensearch_admin_password_hash: "{{ vault_admin_password_hash }}"
-
+opensearch_logs_writer_password: "{{ vault_logs_writer_password }}"
+opensearch_logs_reader_password: "{{ vault_logs_reader_password }}"
+opensearch_cluster_admin_password: "{{ vault_cluster_admin_password }}"
 opensearch_dashboards_opensearch_password: "{{ vault_dashboards_password }}"
 ```
 
@@ -564,6 +572,14 @@ opensearch_dashboards_opensearch_user: "kibanaserver"
 opensearch_api_url: "https://{{ opensearch_network_host }}:{{ opensearch_http_port }}"
 opensearch_admin_user: "admin"
 opensearch_api_validate_certs: true
+
+# Пользователи
+opensearch_logs_writer_user: "logs_writer"
+opensearch_logs_reader_user: "logs_reader"
+opensearch_cluster_admin_user: "cluster_admin"
+
+# Перезаписать существующим пользователям пароли
+opensearch_security_force_user_password_update: false
 ```
 
 Сразу переопределим под самоподписанные сертификаты [`inventory/dev/group_vars/all.yml`](./inventory/dev/group_vars/all.yml).
@@ -855,3 +871,231 @@ $ curl -k -u admin:'AdminPassword' https://vm.local:9200/_plugins/_security/auth
         when: _opensearch_logs_stream_current.status == 404
         no_log: true
 ```
+
+#### Создание трёх ролей
+
+Чтобы Ansible не отправлял PUT при каждом запуске без необходимости, сначала получаем существующие роли, затем создаём или обновляем только те, которые отсутствуют или отличаются от заданных.
+
+```yml
+- name: Создание ролей
+  block:
+      - name: Определение ролей Security Plugin
+        ansible.builtin.set_fact:
+            _opensearch_security_roles:
+                # Только добавление документов в Data Stream logs.
+                logs_writer:
+                    description: "Write-only access to data stream logs"
+                    cluster_permissions:
+                        - "indices:data/write/bulk*"
+                    index_permissions:
+                        - index_patterns:
+                              - "logs"
+                          allowed_actions:
+                              - "index"
+                              - "indices:admin/resolve/index"
+                          dls: ""
+                          fls: []
+                          masked_fields: []
+                    tenant_permissions: []
+
+                # Только чтение индексов и Data Stream с именами logs*.
+                logs_reader:
+                    description: "Read-only access to logs*"
+                    cluster_permissions: []
+                    index_permissions:
+                        - index_patterns:
+                              - "logs*"
+                          allowed_actions:
+                              - "read"
+                          dls: ""
+                          fls: []
+                          masked_fields: []
+                    tenant_permissions: []
+
+                # Мониторинг и изменение только настроек кластера.
+                cluster_admin:
+                    description: "Cluster monitoring and settings management"
+                    cluster_permissions:
+                        - "cluster_monitor"
+                        - "cluster:admin/settings/update"
+                    index_permissions: []
+                    tenant_permissions: []
+        changed_when: false
+
+      - name: Получение существующих Security-ролей
+        ansible.builtin.uri:
+            url: "{{ opensearch_api_url }}/_plugins/_security/api/roles/{{ item.key }}"
+            url_username: "{{ opensearch_admin_user }}"
+            url_password: "{{ opensearch_admin_password }}"
+            force_basic_auth: true
+            validate_certs: "{{ opensearch_api_validate_certs }}"
+            method: GET
+            return_content: true
+            status_code: [200, 404]
+            timeout: "{{ opensearch_api_timeout }}"
+        loop: "{{ _opensearch_security_roles | dict2items }}"
+        register: _opensearch_security_roles_current
+        changed_when: false
+        no_log: true
+
+      - name: Создание или обновление Security-ролей
+        ansible.builtin.uri:
+            url: "{{ opensearch_api_url }}/_plugins/_security/api/roles/{{ item.key }}"
+            url_username: "{{ opensearch_admin_user }}"
+            url_password: "{{ opensearch_admin_password }}"
+            force_basic_auth: true
+            validate_certs: "{{ opensearch_api_validate_certs }}"
+            method: PUT
+            body_format: json
+            body: "{{ item.value }}"
+            status_code: [200, 201]
+            return_content: true
+            timeout: "{{ opensearch_api_timeout }}"
+        loop: "{{ _opensearch_security_roles | dict2items }}"
+        loop_control:
+            index_var: _opensearch_security_role_index
+        when: >-
+            _opensearch_security_roles_current.results[_opensearch_security_role_index].status == 404 or
+            (_opensearch_security_roles_current.results[_opensearch_security_role_index].json[item.key].cluster_permissions | default([])) != item.value.cluster_permissions or
+            (_opensearch_security_roles_current.results[_opensearch_security_role_index].json[item.key].index_permissions | default([])) != item.value.index_permissions or
+            (_opensearch_security_roles_current.results[_opensearch_security_role_index].json[item.key].tenant_permissions | default([])) != item.value.tenant_permissions
+        no_log: true
+```
+
+#### Создание трёх внутренних пользователей
+
+Пользователей создаём через internalusers API. Security Plugin принимает пароль в поле password, сам вычисляет хеш и хранит хеш, а не исходный пароль. Пароли в Ansible приходят из Vault; задачи скрыты через no_log.
+
+```yml
+- name: Создание внутренних пользователей
+  vars:
+      _opensearch_security_users:
+          - username: "{{ opensearch_logs_writer_user }}"
+            password: "{{ opensearch_logs_writer_password }}"
+
+          - username: "{{ opensearch_logs_reader_user }}"
+            password: "{{ opensearch_logs_reader_password }}"
+
+          - username: "{{ opensearch_cluster_admin_user }}"
+            password: "{{ opensearch_cluster_admin_password }}"
+
+  block:
+      - name: Проверка существования внутренних пользователей
+        ansible.builtin.uri:
+            url: "{{ opensearch_api_url }}/_plugins/_security/api/internalusers/{{ item.username }}"
+            url_username: "{{ opensearch_admin_user }}"
+            url_password: "{{ opensearch_admin_password }}"
+            force_basic_auth: true
+            validate_certs: "{{ opensearch_api_validate_certs }}"
+            method: GET
+            return_content: true
+            status_code: [200, 404]
+            timeout: "{{ opensearch_api_timeout }}"
+        loop: "{{ _opensearch_security_users }}"
+        register: _opensearch_security_users_current
+        changed_when: false
+        no_log: true
+
+      - name: Создание отсутствующих пользователей или смена паролей
+        ansible.builtin.uri:
+            url: "{{ opensearch_api_url }}/_plugins/_security/api/internalusers/{{ item.item.username }}"
+            url_username: "{{ opensearch_admin_user }}"
+            url_password: "{{ opensearch_admin_password }}"
+            force_basic_auth: true
+            validate_certs: "{{ opensearch_api_validate_certs }}"
+            method: PUT
+            body_format: json
+            body:
+                password: "{{ item.item.password }}"
+            status_code: [200, 201]
+            return_content: true
+            timeout: "{{ opensearch_api_timeout }}"
+        loop: "{{ _opensearch_security_users_current.results }}"
+        when: >-
+            item.status == 404 or
+            (opensearch_security_force_user_password_update | bool)
+        no_log: true
+```
+
+#### Сопоставление пользователей с ролями
+
+Отдельным этапом выполняем role mapping.
+
+```yml
+- name: Сопоставление пользователей и ролей
+  block:
+      - name: Определение сопоставлений пользователей и ролей
+        ansible.builtin.set_fact:
+            _opensearch_security_role_mappings:
+                - role: logs_writer
+                  username: "{{ opensearch_logs_writer_user }}"
+
+                - role: logs_reader
+                  username: "{{ opensearch_logs_reader_user }}"
+
+                - role: cluster_admin
+                  username: "{{ opensearch_cluster_admin_user }}"
+        changed_when: false
+
+      - name: Получение существующих role mappings
+        ansible.builtin.uri:
+            url: "{{ opensearch_api_url }}/_plugins/_security/api/rolesmapping/{{ item.role }}"
+            url_username: "{{ opensearch_admin_user }}"
+            url_password: "{{ opensearch_admin_password }}"
+            force_basic_auth: true
+            validate_certs: "{{ opensearch_api_validate_certs }}"
+            method: GET
+            return_content: true
+            status_code: [200, 404]
+            timeout: "{{ opensearch_api_timeout }}"
+        loop: "{{ _opensearch_security_role_mappings }}"
+        register: _opensearch_security_role_mappings_current
+        changed_when: false
+        no_log: true
+
+      - name: Создание или обновление role mappings
+        ansible.builtin.uri:
+            url: "{{ opensearch_api_url }}/_plugins/_security/api/rolesmapping/{{ item.item.role }}"
+            url_username: "{{ opensearch_admin_user }}"
+            url_password: "{{ opensearch_admin_password }}"
+            force_basic_auth: true
+            validate_certs: "{{ opensearch_api_validate_certs }}"
+            method: PUT
+            body_format: json
+            body:
+                users:
+                    - "{{ item.item.username }}"
+                backend_roles: []
+                and_backend_roles: []
+                hosts: []
+            status_code: [200, 201]
+            return_content: true
+            timeout: "{{ opensearch_api_timeout }}"
+        loop: "{{ _opensearch_security_role_mappings_current.results }}"
+        loop_control:
+            index_var: _opensearch_security_mapping_index
+        when: >-
+            _opensearch_security_role_mappings_current.results[_opensearch_security_mapping_index].status == 404 or
+            (_opensearch_security_role_mappings_current.results[_opensearch_security_mapping_index].json[item.item.role].users | default([])) != [item.item.username] or
+            (_opensearch_security_role_mappings_current.results[_opensearch_security_mapping_index].json[item.item.role].backend_roles | default([])) != [] or
+            (_opensearch_security_role_mappings_current.results[_opensearch_security_mapping_index].json[item.item.role].hosts | default([])) != [] or
+            (_opensearch_security_role_mappings_current.results[_opensearch_security_mapping_index].json[item.item.role].and_backend_roles | default([])) != []
+        no_log: true
+```
+
+#### Проверка пользователей и ролей
+
+Проверим маппинг из Dev Tools.
+
+![roles-users](./graphics/roles-users.png)
+![roles-mapping](./graphics/roles-mapping.png)
+
+Выполним запросы от лица пользователей.
+
+![roles-check](./graphics/roles-check.png)
+
+Неразрешенные действия не выполняются.
+
+![roles-forbidden](./graphics/roles-forbidden.png)
+
+#### Часть 2. Автотесты

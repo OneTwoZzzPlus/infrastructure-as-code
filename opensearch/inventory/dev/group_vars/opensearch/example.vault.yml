@@ -3,6 +3,8 @@
 # cp example.vault.yml vault.yml
 # 1. Generate hash(vault_admin_password)
 # vault_admin_password_hash = htpasswd -bnBC 12 "" 'AdminPassword' | tr -d ':\n';echo
+# Generate passwords
+# for user in logs_writer logs_reader cluster_admin; do printf 'vault_%s_password: "%s"\n' "$user" "$(openssl rand -base64 48)"; done
 # 2. Create vault password
 # echo 'vault_pass' > .vault_pass
 # 3. Encrypt opensearch/vault file
@@ -11,6 +13,6 @@
 vault_admin_password: "AdminPassword"
 vault_admin_password_hash: "$2y$12$VxQ9mU01ex2wkhN3G5JOceJ4duMzO3mEqdCpFv7zScXnuj2CbO2uy"
 vault_dashboards_password: "DashboardsPassword"
-vault_logs_writer_password: "WriterPassword"
-vault_logs_reader_password: "ReaderPassword"
-vault_cluster_admin_password: "ClusterPassword"
+vault_logs_writer_password: "ChangeMe"
+vault_logs_reader_password: "ChangeMe"
+vault_cluster_admin_password: "ChangeMe"

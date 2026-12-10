@@ -1,5 +1,7 @@
 ---
 opensearch_admin_password: "{{ vault_admin_password }}"
 opensearch_admin_password_hash: "{{ vault_admin_password_hash }}"
-
+opensearch_logs_writer_password: "{{ vault_logs_writer_password }}"
+opensearch_logs_reader_password: "{{ vault_logs_reader_password }}"
+opensearch_cluster_admin_password: "{{ vault_cluster_admin_password }}"
 opensearch_dashboards_opensearch_password: "{{ vault_dashboards_password }}"
