@@ -12,9 +12,12 @@
       - opensearch_dashboards_server_port | int <= 65535
       - opensearch_api_retries | int > 0
       - opensearch_api_delay | int >= 0
+      - opensearch_admin_password is defined
+      - opensearch_admin_password_hash is defined
     fail_msg: >-
       Роль рассчитана на Ubuntu 24.04 с архитектурой x86_64 или aarch64.
       Значения heap задаётся, например, как 1g или 2048m.
+      Пароль и хеш пароля для администратора обязательны.
 
 - name: Установка системных утилит
   ansible.builtin.apt:

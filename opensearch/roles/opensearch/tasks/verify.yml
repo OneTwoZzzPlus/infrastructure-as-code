@@ -5,6 +5,10 @@
 - name: Ожидание готовности OpenSearch через REST API
   ansible.builtin.uri:
     url: "{{ opensearch_api_url }}"
+    url_username: "{{ opensearch_admin_user }}"
+    url_password: "{{ opensearch_admin_password }}"
+    force_basic_auth: true
+    validate_certs: "{{ opensearch_api_validate_certs }}"
     method: GET
     return_content: true
     status_code: 200

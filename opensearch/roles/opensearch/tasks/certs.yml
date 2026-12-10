@@ -1,0 +1,79 @@
+---
+- name: Генерация TLS-сертификатов OpenSearch
+  when: not ansible_check_mode
+  block:
+    - name: Установка python3-cryptography для модулей сертификатов
+      ansible.builtin.apt:
+        name: python3-cryptography
+        state: present
+
+    - name: Создание каталога сертификатов
+      ansible.builtin.file:
+        path: "{{ _opensearch_certs_dir }}"
+        state: directory
+        owner: "{{ _opensearch_service_user }}"
+        group: "{{ _opensearch_service_group }}"
+        mode: "0750"
+
+    - name: Приватный ключ корневого CA
+      community.crypto.openssl_privatekey:
+        path: "{{ _opensearch_certs_dir }}/root-ca.key"
+        format: pkcs8
+        owner: "{{ _opensearch_service_user }}"
+        group: "{{ _opensearch_service_group }}"
+        mode: "0600"
+
+    - name: CSR корневого CA
+      community.crypto.openssl_csr:
+        path: "{{ _opensearch_certs_dir }}/root-ca.csr"
+        privatekey_path: "{{ _opensearch_certs_dir }}/root-ca.key"
+        common_name: "opensearch-root-ca"
+        basic_constraints: ["CA:TRUE"]
+        basic_constraints_critical: true
+        key_usage: ["keyCertSign", "cRLSign"]
+        key_usage_critical: true
+
+    - name: Самоподписанный сертификат корневого CA
+      community.crypto.x509_certificate:
+        path: "{{ _opensearch_certs_dir }}/root-ca.pem"
+        csr_path: "{{ _opensearch_certs_dir }}/root-ca.csr"
+        privatekey_path: "{{ _opensearch_certs_dir }}/root-ca.key"
+        provider: selfsigned
+        selfsigned_not_after: "+3650d"
+        owner: "{{ _opensearch_service_user }}"
+        group: "{{ _opensearch_service_group }}"
+        mode: "0644"
+      notify: Перезапуск OpenSearch
+
+    - name: Приватный ключ узла
+      community.crypto.openssl_privatekey:
+        path: "{{ _opensearch_certs_dir }}/node.key"
+        format: pkcs8
+        owner: "{{ _opensearch_service_user }}"
+        group: "{{ _opensearch_service_group }}"
+        mode: "0600"
+
+    - name: CSR узла
+      community.crypto.openssl_csr:
+        path: "{{ _opensearch_certs_dir }}/node.csr"
+        privatekey_path: "{{ _opensearch_certs_dir }}/node.key"
+        common_name: "opensearch-node"
+        subject_alt_name:
+          - "DNS:localhost"
+          - "DNS:{{ opensearch_node_name }}"
+          - "IP:127.0.0.1"
+          - "IP:{{ opensearch_network_host }}"
+        extended_key_usage: ["serverAuth", "clientAuth"]
+
+    - name: Сертификат узла, подписанный корневым CA
+      community.crypto.x509_certificate:
+        path: "{{ _opensearch_certs_dir }}/node.pem"
+        csr_path: "{{ _opensearch_certs_dir }}/node.csr"
+        provider: ownca
+        ownca_path: "{{ _opensearch_certs_dir }}/root-ca.pem"
+        ownca_privatekey_path: "{{ _opensearch_certs_dir }}/root-ca.key"
+        ownca_not_after: "+3650d"
+        owner: "{{ _opensearch_service_user }}"
+        group: "{{ _opensearch_service_group }}"
+        mode: "0644"
+      notify: Перезапуск OpenSearch

@@ -15,5 +15,22 @@ path.logs: {{ opensearch_log_dir | to_json }}
 # The systemd unit grants an unlimited memlock limit.
 bootstrap.memory_lock: true
 
-# Security is disabled for this isolated training VM only.
-plugins.security.disabled: true
+# Security plugin
+plugins.security.ssl.transport.pemcert_filepath: certs/node.pem
+plugins.security.ssl.transport.pemkey_filepath: certs/node.key
+plugins.security.ssl.transport.pemtrustedcas_filepath: certs/root-ca.pem
+plugins.security.ssl.transport.enforce_hostname_verification: false
+
+plugins.security.ssl.http.enabled: true
+plugins.security.ssl.http.pemcert_filepath: certs/node.pem
+plugins.security.ssl.http.pemkey_filepath: certs/node.key
+plugins.security.ssl.http.pemtrustedcas_filepath: certs/root-ca.pem
+
+plugins.security.nodes_dn:
+  - {{ _opensearch_node_dn | to_json }}
+
+# Первый старт: самостоятельно создать индекс безопасности из config/opensearch-security/*.yml
+plugins.security.allow_default_init_securityindex: true
+
+# Кому разрешён Security REST API
+plugins.security.restapi.roles_enabled: ["all_access", "security_rest_api_access"]

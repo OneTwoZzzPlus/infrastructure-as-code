@@ -23,8 +23,10 @@ opensearch_dashboards_server_host: "127.0.0.1"
 opensearch_dashboards_server_port: 5601
 opensearch_dashboards_opensearch_url: "http://{{ opensearch_network_host }}:{{ opensearch_http_port }}"
 
-# Проверка готовности OpenSearch
-opensearch_api_url: "http://{{ opensearch_network_host }}:{{ opensearch_http_port }}"
+# Доступ к REST API OpenSearch
+opensearch_api_url: "https://{{ opensearch_network_host }}:{{ opensearch_http_port }}"
+opensearch_admin_user: "admin"
+opensearch_api_validate_certs: true
 opensearch_api_retries: 30
 opensearch_api_delay: 5
 opensearch_api_timeout: 5

@@ -96,6 +96,15 @@
         mode: "0640"
       notify: Перезапуск OpenSearch
 
+    - name: Начальные пользователи Security plugin
+      ansible.builtin.template:
+        src: internal_users.yml.j2
+        dest: "{{ _opensearch_config_dir }}/opensearch-security/internal_users.yml"
+        owner: "{{ _opensearch_service_user }}"
+        group: "{{ _opensearch_service_group }}"
+        mode: "0640"
+      notify: Перезапуск OpenSearch
+
     - name: Установка systemd unit OpenSearch
       ansible.builtin.template:
         src: opensearch.service.j2

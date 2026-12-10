@@ -1,0 +1,12 @@
+# {{ ansible_managed }}
+---
+_meta:
+  type: "internalusers"
+  config_version: 2
+
+{{ opensearch_admin_user }}:
+  hash: {{ opensearch_admin_password_hash | to_json }}
+  reserved: true
+  backend_roles:
+    - "admin"
+  description: "Cluster admin for Ansible"

@@ -10,6 +10,10 @@
     - name: Проверка ответа REST API и версии
       ansible.builtin.uri:
         url: "{{ opensearch_api_url }}"
+        url_username: "{{ opensearch_admin_user }}"
+        url_password: "{{ opensearch_admin_password }}"
+        force_basic_auth: true
+        validate_certs: "{{ opensearch_api_validate_certs }}"
         method: GET
         return_content: true
         status_code: 200
@@ -21,6 +25,10 @@
     - name: Проверка single-node cluster health
       ansible.builtin.uri:
         url: "{{ opensearch_api_url }}/_cluster/health"
+        url_username: "{{ opensearch_admin_user }}"
+        url_password: "{{ opensearch_admin_password }}"
+        force_basic_auth: true
+        validate_certs: "{{ opensearch_api_validate_certs }}"
         method: GET
         return_content: true
         status_code: 200

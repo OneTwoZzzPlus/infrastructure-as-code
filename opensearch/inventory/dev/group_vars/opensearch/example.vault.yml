@@ -1,0 +1,15 @@
+---
+# 0. Copy from example
+# cp example.vault.yml vault.yml
+# 1. Generate hash(vault_admin_password)
+# vault_admin_password_hash = htpasswd -bnBC 12 "" 'AdminPassword' | tr -d ':\n';echo
+# 2. Create vault password
+# echo 'vault_pass' > .vault_pass
+# 3. Encrypt opensearch/vault file
+# ansible-vault encrypt inventory/dev/group_vars/opensearch/vault.yml
+
+vault_admin_password: "AdminPassword"
+vault_admin_password_hash: "$2y$12$VxQ9mU01ex2wkhN3G5JOceJ4duMzO3mEqdCpFv7zScXnuj2CbO2uy"
+vault_logs_writer_password: "WriterPassword"
+vault_logs_reader_password: "ReaderPassword"
+vault_cluster_admin_password: "ClusterPassword"

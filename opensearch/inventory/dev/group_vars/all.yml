@@ -3,3 +3,5 @@
 # В боевом режиме оставлять 127.0.0.1 и прятать за reverse proxy.
 opensearch_network_host: "192.168.56.10"
 opensearch_dashboards_server_host: "192.168.56.10"
+# Cертификаты самоподписанные
+opensearch_api_validate_certs: false

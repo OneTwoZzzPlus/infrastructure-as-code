@@ -2,6 +2,9 @@
 - name: Проверка параметров и подготовка ОС
   ansible.builtin.import_tasks: system.yml
 
+- name: Генерация сертификатов
+  ansible.builtin.import_tasks: certs.yml
+
 - name: Установка и настройка OpenSearch
   ansible.builtin.import_tasks: opensearch.yml
 

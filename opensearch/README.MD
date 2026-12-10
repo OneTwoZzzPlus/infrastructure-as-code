@@ -10,6 +10,14 @@
 | **Ansible**                   | Ansible 14.5.0, ansible-core 2.21.5, Python 3.12.3                        |
 | **Сеть**                      | Host-only: `192.168.56.1` (Host) ↔ `192.168.56.10` (VM); SSH — порт 22    |
 
+> [!WARNING]
+> Я храню репозитории на расшаренном под две системы диске под NTFS.
+> Ansible ругается на world writable directory, поэтому указываем на конфиг принудительно.
+>
+> ```bash
+> export ANSIBLE_CONFIG="$PWD/ansible.cfg"
+> ```
+
 ## Лабораторная работа №1 - Ansible
 
 ### Подготовка машины
@@ -79,10 +87,6 @@ ansible-playbook playbooks/main.yml --check --diff
 ```
 
 ![ansible-ping-vm](./graphics/ansible-ping-vm.png)
-
-> [!WARNING]
-> Я храню репозитории на расшаренном под две системы диске под NTFS. Ansible ругается на world writable directory.
-> Указываем на конфиг принудительно `export ANSIBLE_CONFIG="$PWD/ansible.cfg"`.
 
 ### Написание роли
 
@@ -492,3 +496,200 @@ $ curl -X GET "http://vm.local:9200/_cluster/health?pretty"
 ### Вывод
 
 Роль для развёртывания и настройки OpenSearch и OpenSearch Dashboards 3.8 в режиме single-node реализована, проверена на идемпотентность и работоспособность через REST API и веб-интерфейс. Практический опыт работы с Ansible уже был и актуальная документация по самому инструменту и официальные гайды по установке OpenSearch оказались структурированными и понятными - процесс прошёл без лишних сложностей. Работа мне понравилась.
+
+## Лабораторная работа №2 - Тестирование с Molecule
+
+### Часть 1. Ролевая модель
+
+#### Создадим секреты с Vault
+
+Создаем [`inventory/dev/group_vars/opensearch/vault.yml`](./inventory/dev/group_vars/opensearch/vault.yml).
+
+```yml
+---
+vault_admin_password: "AdminPassword"
+vault_admin_password_hash: "$2y$12$..."
+vault_logs_writer_password: "WriterPassword"
+vault_logs_reader_password: "ReaderPassword"
+vault_cluster_admin_password: "ClusterPassword"
+```
+
+Генерируем hash(vault_admin_password).
+
+```bash
+htpasswd -bnBC 12 "" 'AdminPassword' | tr -d ':\n';echo
+```
+
+Записываем пароль от Vault.
+
+```bash
+echo 'vault_pass' > ~/.vault_pass_iac
+```
+
+Укажем путь к паролю в [`ansible.cfg`](./ansible.cfg).
+
+```toml
+vault_password_file = ~/.vault_pass_iac
+```
+
+Шифруем [`inventory/dev/group_vars/opensearch/vault.yml`](./inventory/dev/group_vars/opensearch/vault.yml)
+
+```hash
+ansible-vault encrypt inventory/dev/group_vars/opensearch/vault.yml
+```
+
+Выносим admin_password для старта в открытые переменные в [`inventory/dev/group_vars/opensearch/vars.yml`](./inventory/dev/group_vars/opensearch/vars.yml).
+
+```yml
+---
+opensearch_admin_password: "{{ vault_admin_password }}"
+opensearch_admin_password_hash: "{{ vault_admin_password_hash }}"
+```
+
+#### Объявим новые переменные для Security
+
+Открытые переменные [`defaults/main.yml`](./roles/opensearch/defaults/main.yml).
+
+```yml
+opensearch_api_url: "https://{{ opensearch_network_host }}:{{ opensearch_http_port }}"
+opensearch_admin_user: "admin"
+opensearch_api_validate_certs: true
+```
+
+Сразу переопределим под самоподписанные сертификаты [`inventory/dev/group_vars/all.yml`](./inventory/dev/group_vars/all.yml).
+
+```yml
+# Cертификаты самоподписанные
+opensearch_api_validate_certs: false
+```
+
+В приватные переменные [`vars/main.yml`](./roles/opensearch/vars/main.yml) вынесем путь хранения и заголовок сертификатов.
+
+```yml
+_opensearch_certs_dir: "/opt/opensearch/config/certs"
+_opensearch_node_dn: "CN=opensearch-node"
+```
+
+#### Добавим задачи для сертификатов
+
+В [`tasks/certs.yml`](./roles/opensearch/tasks/certs.yml) создаём собственный корневой центр сертификации (CA) и подписываем им сертификат узла.
+
+В [`tasks/main.yml`](./roles/opensearch/tasks/main.yml) подключим его.
+
+```yml
+---
+- name: Проверка параметров и подготовка ОС
+  ansible.builtin.import_tasks: system.yml
+
+- name: Генерация сертификатов
+  ansible.builtin.import_tasks: certs.yml
+
+- name: Установка и настройка OpenSearch
+  ansible.builtin.import_tasks: opensearch.yml
+
+- name: Проверка готовности OpenSearch через API
+  ansible.builtin.import_tasks: verify.yml
+
+- name: Установка и настройка OpenSearch Dashboards
+  ansible.builtin.import_tasks: dashboards.yml
+```
+
+#### Настроим Security Plugin в конфигурации Opensearch
+
+Заменяем строку `plugins.security.disabled: true` настройками в [`templates/opensearch.yml.j2`](./roles/opensearch/templates/opensearch.yml.j2).
+
+Далее напишем файл конфигурации пользователей Opensearch [`templates/internal_users.yml.j2`](./roles/opensearch/templates/internal_users.yml.j2).
+
+```yml
+# {{ ansible_managed }}
+---
+_meta:
+    type: "internalusers"
+    config_version: 2
+
+{ { opensearch_admin_user } }:
+    hash: { { opensearch_admin_password_hash | to_json } }
+    reserved: true
+    backend_roles:
+        - "admin"
+    description: "Cluster admin for Ansible"
+```
+
+Добавляем задачу в [`tasks/opensearch.yml`](./roles/opensearch/tasks/opensearch.yml) на установку этого файла конфигурации пользователей.
+
+```yml
+- name: Начальные пользователи Security plugin
+  ansible.builtin.template:
+      src: internal_users.yml.j2
+      dest: "{{ _opensearch_config_dir }}/opensearch-security/internal_users.yml"
+      owner: "{{ _opensearch_service_user }}"
+      group: "{{ _opensearch_service_group }}"
+      mode: "0640"
+  notify: Перезапуск OpenSearch
+```
+
+#### Поправим проверку доступности
+
+В [`tasks/verify.yml`](./roles/opensearch/tasks/verify.yml) добавим соответствующие параметры.
+
+```yml
+url_username: "{{ opensearch_admin_user }}"
+url_password: "{{ opensearch_admin_password }}"
+force_basic_auth: true
+validate_certs: "{{ opensearch_api_validate_certs }}"
+```
+
+#### Проверяем защищенность и работоспособность
+
+```json
+$ curl -k -i https://vm.local:9200 ;echo
+HTTP/2 401
+www-authenticate: Basic realm="OpenSearch Security"
+x-opensearch-version: OpenSearch/3.8.0 (opensearch)
+content-type: text/plain; charset=UTF-8
+content-length: 12
+
+Unauthorized
+
+$ curl -k -u admin:'AdminPassword' https://vm.local:9200 ;echo
+{
+  "name" : "vm",
+  "cluster_name" : "opensearch-single-node",
+  "cluster_uuid" : "nbTwZICUQFquNlKRrxEf1Q",
+  "version" : {
+    "distribution" : "opensearch",
+    "number" : "3.8.0",
+    "build_type" : "tar",
+    "build_hash" : "e5a3c5691be87af6c12dbe3e158c59c04ee72973",
+    "build_date" : "2026-08-01T18:48:00.452816924Z",
+    "build_snapshot" : false,
+    "lucene_version" : "10.5.0",
+    "minimum_wire_compatibility_version" : "2.19.0",
+    "minimum_index_compatibility_version" : "2.0.0"
+  },
+  "tagline" : "The OpenSearch Project: https://opensearch.org/"
+}
+
+$ curl -k -u admin:'AdminPassword' https://vm.local:9200/_plugins/_security/authinfo?pretty ;echo
+{
+  "user" : "User [name=admin, backend_roles=[admin], requestedTenant=null]",
+  "user_name" : "admin",
+  "user_requested_tenant" : null,
+  "remote_address" : "192.168.56.1:56710",
+  "backend_roles" : [
+    "admin"
+  ],
+  "custom_attribute_names" : [ ],
+  "roles" : [
+    "all_access"
+  ],
+  "tenants" : {
+    "global_tenant" : true,
+    "admin_tenant" : true,
+    "admin" : true
+  },
+  "principal" : null,
+  "peer_certificates" : "0",
+  "sso_logout_url" : null
+}
+```
