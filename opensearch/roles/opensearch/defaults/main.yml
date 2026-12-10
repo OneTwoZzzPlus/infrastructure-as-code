@@ -21,7 +21,8 @@ opensearch_log_dir: "/var/log/opensearch"
 # Настройки OpenSearch Dashboards
 opensearch_dashboards_server_host: "127.0.0.1"
 opensearch_dashboards_server_port: 5601
-opensearch_dashboards_opensearch_url: "http://{{ opensearch_network_host }}:{{ opensearch_http_port }}"
+opensearch_dashboards_opensearch_url: "{{ opensearch_api_url }}"
+opensearch_dashboards_opensearch_user: "kibanaserver"
 
 # Доступ к REST API OpenSearch
 opensearch_api_url: "https://{{ opensearch_network_host }}:{{ opensearch_http_port }}"

@@ -499,9 +499,11 @@ $ curl -X GET "http://vm.local:9200/_cluster/health?pretty"
 
 ## Лабораторная работа №2 - Тестирование с Molecule
 
-### Часть 1. Ролевая модель
+Продолжаем работу по роли opensearch. Расширяем собственную роль настройкой безопасности и покрывает её автоматическими тестами в Molecule.
 
-#### Создадим секреты с Vault
+### Подготовка Security Plugin
+
+#### Создание секретов в Vault
 
 Создаем [`inventory/dev/group_vars/opensearch/vault.yml`](./inventory/dev/group_vars/opensearch/vault.yml).
 
@@ -509,6 +511,7 @@ $ curl -X GET "http://vm.local:9200/_cluster/health?pretty"
 ---
 vault_admin_password: "AdminPassword"
 vault_admin_password_hash: "$2y$12$..."
+vault_dashboards_password: "DashboardsPassword"
 vault_logs_writer_password: "WriterPassword"
 vault_logs_reader_password: "ReaderPassword"
 vault_cluster_admin_password: "ClusterPassword"
@@ -544,13 +547,20 @@ ansible-vault encrypt inventory/dev/group_vars/opensearch/vault.yml
 ---
 opensearch_admin_password: "{{ vault_admin_password }}"
 opensearch_admin_password_hash: "{{ vault_admin_password_hash }}"
+
+opensearch_dashboards_opensearch_password: "{{ vault_dashboards_password }}"
 ```
 
-#### Объявим новые переменные для Security
+#### Объявление переменных для Security
 
 Открытые переменные [`defaults/main.yml`](./roles/opensearch/defaults/main.yml).
 
 ```yml
+# Настройки OpenSearch Dashboards
+opensearch_dashboards_opensearch_url: "{{ opensearch_api_url }}"
+opensearch_dashboards_opensearch_user: "kibanaserver"
+
+# Доступ к REST API OpenSearch
 opensearch_api_url: "https://{{ opensearch_network_host }}:{{ opensearch_http_port }}"
 opensearch_admin_user: "admin"
 opensearch_api_validate_certs: true
@@ -568,9 +578,10 @@ opensearch_api_validate_certs: false
 ```yml
 _opensearch_certs_dir: "/opt/opensearch/config/certs"
 _opensearch_node_dn: "CN=opensearch-node"
+_opensearch_admin_dn: "CN=opensearch-admin"
 ```
 
-#### Добавим задачи для сертификатов
+#### Задачи для сертификатов
 
 В [`tasks/certs.yml`](./roles/opensearch/tasks/certs.yml) создаём собственный корневой центр сертификации (CA) и подписываем им сертификат узла.
 
@@ -594,7 +605,7 @@ _opensearch_node_dn: "CN=opensearch-node"
   ansible.builtin.import_tasks: dashboards.yml
 ```
 
-#### Настроим Security Plugin в конфигурации Opensearch
+#### Настроки Security Plugin в конфигурации Opensearch
 
 Заменяем строку `plugins.security.disabled: true` настройками в [`templates/opensearch.yml.j2`](./roles/opensearch/templates/opensearch.yml.j2).
 
@@ -604,15 +615,22 @@ _opensearch_node_dn: "CN=opensearch-node"
 # {{ ansible_managed }}
 ---
 _meta:
-    type: "internalusers"
-    config_version: 2
+  type: "internalusers"
+  config_version: 2
 
-{ { opensearch_admin_user } }:
-    hash: { { opensearch_admin_password_hash | to_json } }
-    reserved: true
-    backend_roles:
-        - "admin"
-    description: "Cluster admin for Ansible"
+{{ opensearch_admin_user }}:
+  hash: {{ opensearch_admin_password_hash | to_json }}
+  reserved: true
+  backend_roles:
+    - "admin"
+  description: "Cluster admin for Ansible"
+
+{% if opensearch_dashboards_password_hash is defined %}
+{{ opensearch_dashboards_opensearch_user }}:
+  hash: {{ opensearch_dashboards_password_hash | to_json }}
+  reserved: true
+  description: "OpenSearch Dashboards service account"
+{% endif %}
 ```
 
 Добавляем задачу в [`tasks/opensearch.yml`](./roles/opensearch/tasks/opensearch.yml) на установку этого файла конфигурации пользователей.
@@ -625,10 +643,11 @@ _meta:
       owner: "{{ _opensearch_service_user }}"
       group: "{{ _opensearch_service_group }}"
       mode: "0640"
+      force: false
   notify: Перезапуск OpenSearch
 ```
 
-#### Поправим проверку доступности
+#### Добавляем данные доступа к проверке работоспособности
 
 В [`tasks/verify.yml`](./roles/opensearch/tasks/verify.yml) добавим соответствующие параметры.
 
@@ -639,7 +658,44 @@ force_basic_auth: true
 validate_certs: "{{ opensearch_api_validate_certs }}"
 ```
 
-#### Проверяем защищенность и работоспособность
+#### Поднимаем Security Plugin в Opensearch Dashboards
+
+Дополним установку Dashboard [`tasks/dashboards.yml`](./roles/opensearch/tasks/dashboards.yml), заменим удаление Security Plugin его установкой и добавим установку сертификатов.
+
+Также полностью заменим шаблон конфигурации [`templates/opensearch_dashboards.yml.j2`](./roles/opensearch/templates/opensearch_dashboards.yml.j2).
+
+```yml
+# Managed by Ansible. Local changes will be overwritten.
+
+# Настройки веб-сервера Dashboards
+server.host: { { opensearch_dashboards_server_host | to_json } }
+server.port: { { opensearch_dashboards_server_port } }
+
+# Подключение к OpenSearch
+opensearch.hosts:
+    - { { opensearch_dashboards_opensearch_url | to_json } }
+
+# Сервисная учётная запись
+opensearch.username: { { opensearch_dashboards_opensearch_user | to_json } }
+opensearch.password: { { opensearch_dashboards_opensearch_password | to_json } }
+
+# TLS для соединения Dashboards -> OpenSearch
+opensearch.ssl.verificationMode: full
+opensearch.ssl.certificateAuthorities:
+    - { { (_opensearch_dashboards_config_dir ~ '/root-ca.pem') | to_json } }
+
+# Заголовки Security Plugin
+opensearch.requestHeadersAllowlist:
+    - authorization
+    - securitytenant
+
+# Dashboards пока работает через HTTP
+opensearch_security.cookie.secure: false
+```
+
+Отдельно для сервисных пользователей создадим файл задач [`tasks/security.yml`](./roles/opensearch/tasks/security.yml).
+
+#### Проверка работы Security Plugin REST API
 
 ```json
 $ curl -k -i https://vm.local:9200 ;echo
@@ -692,4 +748,110 @@ $ curl -k -u admin:'AdminPassword' https://vm.local:9200/_plugins/_security/auth
   "peer_certificates" : "0",
   "sso_logout_url" : null
 }
+```
+
+### Часть 1. Ролевая модель
+
+#### Создание шаблона и data stream logs
+
+Создаем файл задач под ролевую конфигурацию [`tasks/roles.yml`](./roles/opensearch/tasks/roles.yml).
+
+Подключаем его в [`tasks/main.yml`](./roles/opensearch/tasks/main.yml).
+
+```yml
+- name: Настройка ролевой модели OpenSearch
+  ansible.builtin.import_tasks: security_roles.yml
+```
+
+Создаем Index Template `logs-data-stream-template` для data stream `logs`. В шаблоне определяем параметры первичного индекса, количество реплик и тип временного поля `@timestamp`. После применения шаблона создаем data stream `logs`. Проверка объектов выполняется через REST API. Реализуем проверку существования и актуальности шаблона, что обеспечивает идемпотентность задач.
+
+```yml
+---
+- name: Создание шаблона и data stream "logs"
+  block:
+      - name: Определение шаблона data stream "logs"
+        ansible.builtin.set_fact:
+            _opensearch_logs_index_template:
+                index_patterns:
+                    - "logs"
+                data_stream: {}
+                priority: 500
+                template:
+                    settings:
+                        number_of_shards: 1
+                        number_of_replicas: 0
+                    mappings:
+                        properties:
+                            "@timestamp":
+                                type: date
+        changed_when: false
+
+      - name: Получение существующего шаблона "logs"
+        ansible.builtin.uri:
+            url: "{{ opensearch_api_url }}/_index_template/logs-data-stream-template"
+            url_username: "{{ opensearch_admin_user }}"
+            url_password: "{{ opensearch_admin_password }}"
+            force_basic_auth: true
+            validate_certs: "{{ opensearch_api_validate_certs }}"
+            method: GET
+            return_content: true
+            status_code: [200, 404]
+            timeout: "{{ opensearch_api_timeout }}"
+        register: _opensearch_logs_template_current
+        changed_when: false
+        no_log: true
+
+      - name: Создание шаблона data stream "logs"
+        ansible.builtin.uri:
+            url: "{{ opensearch_api_url }}/_index_template/logs-data-stream-template"
+            url_username: "{{ opensearch_admin_user }}"
+            url_password: "{{ opensearch_admin_password }}"
+            force_basic_auth: true
+            validate_certs: "{{ opensearch_api_validate_certs }}"
+            method: PUT
+            body_format: json
+            body: "{{ _opensearch_logs_index_template }}"
+            status_code: 200
+            timeout: "{{ opensearch_api_timeout }}"
+        when: >-
+            _opensearch_logs_template_current.status == 404 or
+            (_opensearch_logs_template_current.json.index_templates[0].index_template.index_patterns | default([])) !=
+            _opensearch_logs_index_template.index_patterns or
+            (_opensearch_logs_template_current.json.index_templates[0].index_template.data_stream | default(none)) !=
+            _opensearch_logs_index_template.data_stream or
+            (_opensearch_logs_template_current.json.index_templates[0].index_template.priority | default(0)) !=
+            _opensearch_logs_index_template.priority or
+            (_opensearch_logs_template_current.json.index_templates[0].index_template.template.settings | default({})) !=
+            _opensearch_logs_index_template.template.settings or
+            (_opensearch_logs_template_current.json.index_templates[0].index_template.template.mappings | default({})) !=
+            _opensearch_logs_index_template.template.mappings
+        no_log: true
+
+      - name: Проверка существования data stream "logs"
+        ansible.builtin.uri:
+            url: "{{ opensearch_api_url }}/_data_stream/logs"
+            url_username: "{{ opensearch_admin_user }}"
+            url_password: "{{ opensearch_admin_password }}"
+            force_basic_auth: true
+            validate_certs: "{{ opensearch_api_validate_certs }}"
+            method: GET
+            return_content: true
+            status_code: [200, 404]
+            timeout: "{{ opensearch_api_timeout }}"
+        register: _opensearch_logs_stream_current
+        changed_when: false
+        no_log: true
+
+      - name: Создание data stream "logs"
+        ansible.builtin.uri:
+            url: "{{ opensearch_api_url }}/_data_stream/logs"
+            url_username: "{{ opensearch_admin_user }}"
+            url_password: "{{ opensearch_admin_password }}"
+            force_basic_auth: true
+            validate_certs: "{{ opensearch_api_validate_certs }}"
+            method: PUT
+            status_code: 200
+            timeout: "{{ opensearch_api_timeout }}"
+        when: _opensearch_logs_stream_current.status == 404
+        no_log: true
 ```

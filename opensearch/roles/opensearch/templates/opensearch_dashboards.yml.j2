@@ -1,7 +1,26 @@
 # Managed by Ansible. Local changes will be overwritten.
+
+# Настройки веб-сервера Dashboards
 server.host: {{ opensearch_dashboards_server_host | to_json }}
 server.port: {{ opensearch_dashboards_server_port }}
 
+# Подключение к OpenSearch
 opensearch.hosts:
   - {{ opensearch_dashboards_opensearch_url | to_json }}
 
+# Сервисная учётная запись
+opensearch.username: {{ opensearch_dashboards_opensearch_user | to_json }}
+opensearch.password: {{ opensearch_dashboards_opensearch_password | to_json }}
+
+# TLS для соединения Dashboards -> OpenSearch
+opensearch.ssl.verificationMode: full
+opensearch.ssl.certificateAuthorities:
+  - {{ (_opensearch_dashboards_config_dir ~ '/root-ca.pem') | to_json }}
+
+# Заголовки Security Plugin
+opensearch.requestHeadersAllowlist:
+  - authorization
+  - securitytenant
+
+# Dashboards пока работает через HTTP
+opensearch_security.cookie.secure: false

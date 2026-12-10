@@ -1,0 +1,136 @@
+---
+- name: Проверка существования пользователя Dashboards
+  ansible.builtin.uri:
+    url: "{{ opensearch_api_url }}/_plugins/_security/api/internalusers/{{ opensearch_dashboards_opensearch_user }}"
+    url_username: "{{ opensearch_admin_user }}"
+    url_password: "{{ opensearch_admin_password }}"
+    force_basic_auth: true
+    validate_certs: "{{ opensearch_api_validate_certs }}"
+    method: GET
+    return_content: true
+    status_code: [200, 404]
+    timeout: "{{ opensearch_api_timeout }}"
+  register: _opensearch_dashboards_user_current
+  changed_when: false
+  no_log: true
+
+- name: Получение списка внутренних пользователей
+  ansible.builtin.uri:
+    url: "{{ opensearch_api_url }}/_plugins/_security/api/internalusers"
+    url_username: "{{ opensearch_admin_user }}"
+    url_password: "{{ opensearch_admin_password }}"
+    force_basic_auth: true
+    validate_certs: "{{ opensearch_api_validate_certs }}"
+    method: GET
+    return_content: true
+    status_code: 200
+    timeout: "{{ opensearch_api_timeout }}"
+  register: _opensearch_internal_users_current
+  changed_when: false
+  no_log: true
+  when: _opensearch_dashboards_user_current.status == 404
+
+- name: Проверка безопасности обновления internalusers
+  ansible.builtin.assert:
+    that:
+      - opensearch_admin_user in _opensearch_internal_users_current.json
+      - >-
+        (_opensearch_internal_users_current.json.keys()
+        | list
+        | difference([opensearch_admin_user])
+        | length) == 0
+    success_msg: "Обновление internalusers не затронет пользовательские учётные записи."
+    fail_msg: >-
+      Обнаружены другие внутренние пользователи.
+      Перед использованием securityadmin необходимо сохранить их конфигурацию.
+  when: _opensearch_dashboards_user_current.status == 404
+
+- name: Генерация bcrypt-хеша пароля Dashboards
+  ansible.builtin.command:
+    argv:
+      - /bin/bash
+      - "{{ _opensearch_current_dir }}/plugins/opensearch-security/tools/hash.sh"
+      - "-p"
+      - "{{ opensearch_dashboards_opensearch_password }}"
+  environment:
+    OPENSEARCH_JAVA_HOME: "{{ _opensearch_current_dir }}/jdk"
+  become: true
+  register: _opensearch_dashboards_password_hash_result
+  changed_when: false
+  no_log: true
+  when: _opensearch_dashboards_user_current.status == 404
+
+- name: Сохранение bcrypt-хеша Dashboards
+  ansible.builtin.set_fact:
+    opensearch_dashboards_password_hash: "{{ _opensearch_dashboards_password_hash_result.stdout | trim }}"
+  no_log: true
+  when: _opensearch_dashboards_user_current.status == 404
+
+- name: Настройка внутреннего пользователя Dashboards
+  ansible.builtin.template:
+    src: internal_users.yml.j2
+    dest: "{{ _opensearch_config_dir }}/opensearch-security/internal_users.yml"
+    owner: "{{ _opensearch_service_user }}"
+    group: "{{ _opensearch_service_group }}"
+    mode: "0640"
+  no_log: true
+  when: _opensearch_dashboards_user_current.status == 404
+
+- name: Разрешение запуска Security Admin
+  ansible.builtin.file:
+    path: "{{ _opensearch_current_dir }}/plugins/opensearch-security/tools/securityadmin.sh"
+    owner: "{{ _opensearch_service_user }}"
+    group: "{{ _opensearch_service_group }}"
+    mode: "0750"
+  become: true
+  become_user: root
+
+- name: Применение конфигурации внутренних пользователей через Security Admin
+  ansible.builtin.command:
+    argv:
+      - "{{ _opensearch_current_dir }}/plugins/opensearch-security/tools/securityadmin.sh"
+      - "-h"
+      - "{{ opensearch_network_host }}"
+      - "-p"
+      - "{{ opensearch_http_port | string }}"
+      - "-f"
+      - "{{ _opensearch_config_dir }}/opensearch-security/internal_users.yml"
+      - "-t"
+      - "internalusers"
+      - "-icl"
+      - "-cacert"
+      - "{{ _opensearch_certs_dir }}/root-ca.pem"
+      - "-cert"
+      - "{{ _opensearch_certs_dir }}/admin.pem"
+      - "-key"
+      - "{{ _opensearch_certs_dir }}/admin.key"
+  environment:
+    OPENSEARCH_JAVA_HOME: "{{ _opensearch_current_dir }}/jdk"
+  become: true
+  become_user: root
+  changed_when: true
+  register: _opensearch_securityadmin_internalusers
+  when: _opensearch_dashboards_user_current.status == 404
+
+- name: Проверка авторизации сервисного пользователя Dashboards
+  ansible.builtin.uri:
+    url: "{{ opensearch_api_url }}/_plugins/_security/authinfo"
+    url_username: "{{ opensearch_dashboards_opensearch_user }}"
+    url_password: "{{ opensearch_dashboards_opensearch_password }}"
+    force_basic_auth: true
+    validate_certs: "{{ opensearch_api_validate_certs }}"
+    method: GET
+    return_content: true
+    status_code: 200
+    timeout: "{{ opensearch_api_timeout }}"
+  register: _opensearch_dashboards_authinfo
+  changed_when: false
+  no_log: true
+
+- name: Проверка роли сервисного пользователя Dashboards
+  ansible.builtin.assert:
+    that:
+      - _opensearch_dashboards_authinfo.json.user_name == opensearch_dashboards_opensearch_user
+      - "'kibana_server' in _opensearch_dashboards_authinfo.json.roles"
+    success_msg: "Пользователь Dashboards успешно авторизуется с ролью kibana_server."
+    fail_msg: "Ошибка настройки сервисной учётной записи Dashboards."

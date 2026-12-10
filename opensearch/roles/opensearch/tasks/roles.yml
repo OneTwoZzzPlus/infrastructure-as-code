@@ -1,0 +1,88 @@
+---
+- name: Создание шаблона и data stream "logs"
+  block:
+    - name: Определение шаблона data stream "logs"
+      ansible.builtin.set_fact:
+        _opensearch_logs_index_template:
+          index_patterns:
+            - "logs"
+          data_stream: {}
+          priority: 500
+          template:
+            settings:
+              number_of_shards: 1
+              number_of_replicas: 0
+            mappings:
+              properties:
+                "@timestamp":
+                  type: date
+      changed_when: false
+
+    - name: Получение существующего шаблона "logs"
+      ansible.builtin.uri:
+        url: "{{ opensearch_api_url }}/_index_template/logs-data-stream-template"
+        url_username: "{{ opensearch_admin_user }}"
+        url_password: "{{ opensearch_admin_password }}"
+        force_basic_auth: true
+        validate_certs: "{{ opensearch_api_validate_certs }}"
+        method: GET
+        return_content: true
+        status_code: [200, 404]
+        timeout: "{{ opensearch_api_timeout }}"
+      register: _opensearch_logs_template_current
+      changed_when: false
+      no_log: true
+
+    - name: Создание шаблона data stream "logs"
+      ansible.builtin.uri:
+        url: "{{ opensearch_api_url }}/_index_template/logs-data-stream-template"
+        url_username: "{{ opensearch_admin_user }}"
+        url_password: "{{ opensearch_admin_password }}"
+        force_basic_auth: true
+        validate_certs: "{{ opensearch_api_validate_certs }}"
+        method: PUT
+        body_format: json
+        body: "{{ _opensearch_logs_index_template }}"
+        status_code: 200
+        timeout: "{{ opensearch_api_timeout }}"
+      when: >-
+        _opensearch_logs_template_current.status == 404 or
+        (_opensearch_logs_template_current.json.index_templates[0].index_template.index_patterns | default([])) !=
+        _opensearch_logs_index_template.index_patterns or
+        (_opensearch_logs_template_current.json.index_templates[0].index_template.data_stream | default(none)) !=
+        _opensearch_logs_index_template.data_stream or
+        (_opensearch_logs_template_current.json.index_templates[0].index_template.priority | default(0)) !=
+        _opensearch_logs_index_template.priority or
+        (_opensearch_logs_template_current.json.index_templates[0].index_template.template.settings | default({})) !=
+        _opensearch_logs_index_template.template.settings or
+        (_opensearch_logs_template_current.json.index_templates[0].index_template.template.mappings | default({})) !=
+        _opensearch_logs_index_template.template.mappings
+      no_log: true
+
+    - name: Проверка существования data stream "logs"
+      ansible.builtin.uri:
+        url: "{{ opensearch_api_url }}/_data_stream/logs"
+        url_username: "{{ opensearch_admin_user }}"
+        url_password: "{{ opensearch_admin_password }}"
+        force_basic_auth: true
+        validate_certs: "{{ opensearch_api_validate_certs }}"
+        method: GET
+        return_content: true
+        status_code: [200, 404]
+        timeout: "{{ opensearch_api_timeout }}"
+      register: _opensearch_logs_stream_current
+      changed_when: false
+      no_log: true
+
+    - name: Создание data stream "logs"
+      ansible.builtin.uri:
+        url: "{{ opensearch_api_url }}/_data_stream/logs"
+        url_username: "{{ opensearch_admin_user }}"
+        url_password: "{{ opensearch_admin_password }}"
+        force_basic_auth: true
+        validate_certs: "{{ opensearch_api_validate_certs }}"
+        method: PUT
+        status_code: 200
+        timeout: "{{ opensearch_api_timeout }}"
+      when: _opensearch_logs_stream_current.status == 404
+      no_log: true

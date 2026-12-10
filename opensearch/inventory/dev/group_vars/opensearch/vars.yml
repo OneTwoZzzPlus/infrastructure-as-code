@@ -1,3 +1,5 @@
 ---
 opensearch_admin_password: "{{ vault_admin_password }}"
 opensearch_admin_password_hash: "{{ vault_admin_password_hash }}"
+
+opensearch_dashboards_opensearch_password: "{{ vault_dashboards_password }}"

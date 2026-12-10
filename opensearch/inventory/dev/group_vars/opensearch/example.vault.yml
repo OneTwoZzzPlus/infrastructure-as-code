@@ -10,6 +10,7 @@
 
 vault_admin_password: "AdminPassword"
 vault_admin_password_hash: "$2y$12$VxQ9mU01ex2wkhN3G5JOceJ4duMzO3mEqdCpFv7zScXnuj2CbO2uy"
+vault_dashboards_password: "DashboardsPassword"
 vault_logs_writer_password: "WriterPassword"
 vault_logs_reader_password: "ReaderPassword"
 vault_cluster_admin_password: "ClusterPassword"

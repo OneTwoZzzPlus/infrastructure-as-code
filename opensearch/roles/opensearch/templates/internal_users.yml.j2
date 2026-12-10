@@ -10,3 +10,10 @@ _meta:
   backend_roles:
     - "admin"
   description: "Cluster admin for Ansible"
+
+{% if opensearch_dashboards_password_hash is defined %}
+{{ opensearch_dashboards_opensearch_user }}:
+  hash: {{ opensearch_dashboards_password_hash | to_json }}
+  reserved: true
+  description: "OpenSearch Dashboards service account"
+{% endif %}

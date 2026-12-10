@@ -25,9 +25,14 @@ plugins.security.ssl.http.enabled: true
 plugins.security.ssl.http.pemcert_filepath: certs/node.pem
 plugins.security.ssl.http.pemkey_filepath: certs/node.key
 plugins.security.ssl.http.pemtrustedcas_filepath: certs/root-ca.pem
+plugins.security.ssl.http.clientauth_mode: OPTIONAL
 
 plugins.security.nodes_dn:
   - {{ _opensearch_node_dn | to_json }}
+
+# Super Admin certificates
+plugins.security.authcz.admin_dn:
+  - {{ _opensearch_admin_dn | to_json }}
 
 # Первый старт: самостоятельно создать индекс безопасности из config/opensearch-security/*.yml
 plugins.security.allow_default_init_securityindex: true

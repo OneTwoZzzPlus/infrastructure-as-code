@@ -77,3 +77,33 @@
         group: "{{ _opensearch_service_group }}"
         mode: "0644"
       notify: Перезапуск OpenSearch
+
+    - name: Приватный ключ администратора Security Plugin
+      community.crypto.openssl_privatekey:
+        path: "{{ _opensearch_certs_dir }}/admin.key"
+        format: pkcs8
+        owner: "{{ _opensearch_service_user }}"
+        group: "{{ _opensearch_service_group }}"
+        mode: "0600"
+
+    - name: CSR администратора Security Plugin
+      community.crypto.openssl_csr:
+        path: "{{ _opensearch_certs_dir }}/admin.csr"
+        privatekey_path: "{{ _opensearch_certs_dir }}/admin.key"
+        common_name: "opensearch-admin"
+        key_usage:
+          - digitalSignature
+        extended_key_usage:
+          - clientAuth
+
+    - name: Сертификат администратора, подписанный Root CA
+      community.crypto.x509_certificate:
+        path: "{{ _opensearch_certs_dir }}/admin.pem"
+        csr_path: "{{ _opensearch_certs_dir }}/admin.csr"
+        provider: ownca
+        ownca_path: "{{ _opensearch_certs_dir }}/root-ca.pem"
+        ownca_privatekey_path: "{{ _opensearch_certs_dir }}/root-ca.key"
+        ownca_not_after: "+3650d"
+        owner: "{{ _opensearch_service_user }}"
+        group: "{{ _opensearch_service_group }}"
+        mode: "0644"

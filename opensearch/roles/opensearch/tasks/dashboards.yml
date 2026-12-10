@@ -44,15 +44,25 @@
         path: "{{ _opensearch_dashboards_current_dir }}/plugins/securityDashboards"
       register: _opensearch_dashboards_security_plugin
 
-    - name: Удаление Security plugin из OpenSearch Dashboards
+    - name: Установка Security plugin в OpenSearch Dashboards
       ansible.builtin.command:
         argv:
           - "{{ _opensearch_dashboards_current_dir }}/bin/opensearch-dashboards-plugin"
-          - remove
+          - install
           - securityDashboards
       become_user: "{{ _opensearch_dashboards_user }}"
-      when: _opensearch_dashboards_security_plugin.stat.exists
+      when: not _opensearch_dashboards_security_plugin.stat.exists
       changed_when: true
+      notify: Перезапуск OpenSearch Dashboards
+
+    - name: Установка корневого CA для OpenSearch Dashboards
+      ansible.builtin.copy:
+        src: "{{ _opensearch_certs_dir }}/root-ca.pem"
+        dest: "{{ _opensearch_dashboards_config_dir }}/root-ca.pem"
+        remote_src: true
+        owner: root
+        group: "{{ _opensearch_dashboards_group }}"
+        mode: "0640"
       notify: Перезапуск OpenSearch Dashboards
 
     - name: Удаление временного архива OpenSearch Dashboards
@@ -68,6 +78,7 @@
     owner: root
     group: "{{ _opensearch_dashboards_group }}"
     mode: "0640"
+  no_log: true
   notify: Перезапуск OpenSearch Dashboards
 
 - name: Установка systemd unit OpenSearch Dashboards

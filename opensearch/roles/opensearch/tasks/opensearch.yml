@@ -103,6 +103,7 @@
         owner: "{{ _opensearch_service_user }}"
         group: "{{ _opensearch_service_group }}"
         mode: "0640"
+        force: false
       notify: Перезапуск OpenSearch
 
     - name: Установка systemd unit OpenSearch
