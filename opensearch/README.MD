@@ -1098,4 +1098,204 @@ $ curl -k -u admin:'AdminPassword' https://vm.local:9200/_plugins/_security/auth
 
 ![roles-forbidden](./graphics/roles-forbidden.png)
 
-#### Часть 2. Автотесты
+### Часть 2. Автотесты
+
+#### Настройка Molecule
+
+Тесты будем проводить с помощью Molecule, конфигурацию расположим в [`roles/opensearch/molecule/default/`](./roles/opensearch/molecule/default/), а vm ради чистоты машины на тестах развернем через Vagrant.
+
+```bash
+molecule/
+└── default/
+    ├── Vagrantfile     # описание vm
+    ├── molecule.yml    # конфигурация
+    ├── inventory.yml   # инвентарь
+    ├── create.yml      # плейбук создания vm
+    ├── destroy.yml     # плейбук удаления vm
+    ├── prepare.yml     # плейбук подготовки vm
+    ├── converge.yml    # плейбук запуска роли opensearch
+    ├── verify.yml      # запуск автотестов
+    └── tasks/
+        ├── request.yml
+        ├── 00_health.yml
+        ├── 01_writer.yml
+        ├── 02_reader.yml
+        └── 03_cluster_admin.yml
+```
+
+Напишем [`Vagrantfile`](./roles/opensearch/molecule/default/Vagrantfile).
+
+```ruby
+Vagrant.configure("2") do |config|
+  config.vm.box = "bento/ubuntu-24.04"
+  config.vm.box_version = "202510.26.0"
+  config.vm.box_check_update = false
+
+  config.vm.define "opensearch-molecule", primary: true do |machine|
+    machine.vm.hostname = "opensearch-molecule"
+    machine.vm.synced_folder ".", "/vagrant", disabled: true
+
+    machine.vm.provider "virtualbox" do |vb|
+      vb.memory = 8192
+      vb.cpus = 4
+      vb.gui = false
+    end
+  end
+end
+```
+
+Загрузим box с Ubuntu24.04.
+
+```bash
+vagrant box add bento/ubuntu-24.04 \
+  --provider=virtualbox \
+  --architecture=amd64 \
+  --box-version=202510.26.0
+```
+
+Настроим конфигурацию [`molecule.yml`](./roles/opensearch/molecule/default/molecule.yml), в ней зададим аналогичные настройки конфигурации Ansible, инфвентарь, исполняемые плейбуки для запуска и тестов, сценарий (порядок выполнения).
+
+```yml
+---
+---
+ansible:
+    cfg:
+        defaults:
+            roles_path: ${MOLECULE_SCENARIO_DIRECTORY}/../../..
+            host_key_checking: false
+            interpreter_python: auto_silent
+            retry_files_enabled: false
+            vault_password_file: ${HOME}/.vault_pass_iac
+        ssh_connection:
+            pipelining: true
+
+    executor:
+        args:
+            ansible_playbook:
+                - --inventory=${MOLECULE_SCENARIO_DIRECTORY}/inventory.yml
+
+    playbooks:
+        create: create.yml
+        destroy: destroy.yml
+        prepare: prepare.yml
+        converge: converge.yml
+        verify: verify.yml
+
+scenario:
+    create_sequence:
+        - create
+        - prepare
+
+    converge_sequence:
+        - create
+        - prepare
+        - converge
+
+    destroy_sequence:
+        - destroy
+
+    test_sequence:
+        - destroy
+        - syntax
+        - create
+        - prepare
+        - converge
+        - idempotence
+        # - verify
+        - destroy
+
+verifier:
+    name: ansible
+
+dependency:
+    name: galaxy
+    enabled: false
+```
+
+Настроим инвентарь [`inventory.yml`](./roles/opensearch/molecule/default/inventory.yml) с динамическим выбором подключения.
+
+```yml
+---
+all:
+    children:
+        molecule_opensearch:
+            hosts:
+                opensearch-molecule:
+                    ansible_host: opensearch-molecule
+                    ansible_connection: ssh
+                    ansible_user: vagrant
+                    ansible_ssh_common_args: >-
+                        -F {{ (lookup('ansible.builtin.env', 'MOLECULE_EPHEMERAL_DIRECTORY') ~ '/vagrant/ssh_config') | quote }}
+            vars:
+                opensearch_network_host: "127.0.0.1"
+                opensearch_dashboards_server_host: "127.0.0.1"
+                opensearch_api_validate_certs: false
+```
+
+Реализуем плейбуки:
+
+- [`create.yml`](./roles/opensearch/molecule/default/create.yml) создание временной VM,
+- [`create.yml`](./roles/opensearch/molecule/default/create.yml) подготовка временной VM,
+- [`converge.yml`](./roles/opensearch/molecule/default/converge.yml) установка роли opensearch,
+- [`destroy.yml`](./roles/opensearch/molecule/default/destroy.yml) удаление временной VM.
+
+Автотесты расположим в [`verify.yml`](./roles/opensearch/molecule/default/verify.yml), сами задачи располагаем в [`tasks/`](./roles/opensearch/molecule/default/tasks/).
+
+> Для запуска перейдем в [`roles/opensearch`](./roles/opensearch/) и снесем тут переменную окружения `unset ANSIBLE_CONFIG`.
+
+```bash
+cd roles/opensearch
+molecule matrix test  # вывести матрицу действий и плейбуков
+molecule syntax       # проверка синтаксиса
+molecule create       # создать машину
+molecule converge     # запустить роль opensearch
+molecule idempotence  # проверяем идемпотентность
+molecule destroy      # удалить машину
+molecule reset        # сбросить окружение
+```
+
+> [!WARNING]
+> Во время первого запуска ошибка, некорректное имя, укажем `namespace` в [`meta/main.yml`](./roles/opensearch/meta/main.yml).
+>
+> Второй запуск выдал варнингов насчет отсутствующих частей: немного изменим [`molecule.yml`](./roles/opensearch/molecule/default/molecule.yml).
+
+![molecule-matrix](./graphics/molecule-matrix.png)
+
+Наконец, запустим полный цикл работы, пока без автотестов.
+
+```bash
+molecule test
+```
+
+#### Исправление ошибок роли
+
+При установке на чистую машину обнаружилась проблема порядком работы с сертификатами, мы создаем их в поддиректории места установки ещё до установки, оттого установка падает.
+
+Перенесем шаг из начала [`tasks/main.yml`](./roles/opensearch/tasks/main.yml), в момент после установки и до конфигурации в [`tasks/opensearch.yml`](./roles/opensearch/tasks/opensearch.yml).
+
+```yml
+- name: Генерация сертификатов
+  ansible.builtin.import_tasks: certs.yml
+```
+
+Следующая проблема - неидемпотентность установки файла internal_users в [`tasks/opensearch.yml`](./roles/opensearch/tasks/opensearch.yml), исправим, добавив использование переменной с результатом проверки файла.
+
+```yml
+- name: Начальные пользователи Security plugin
+  ansible.builtin.template:
+      src: internal_users.yml.j2
+      dest: "{{ _opensearch_config_dir }}/opensearch-security/internal_users.yml"
+      owner: "{{ _opensearch_service_user }}"
+      group: "{{ _opensearch_service_group }}"
+      mode: "0640"
+      force: true # вместо false ставим условие ниже
+  notify: Перезапуск OpenSearch
+  when:
+      - not ansible_check_mode
+      - not _opensearch_install_dir_stat.stat.exists
+  no_log: true
+```
+
+После успешного запуска, пробуем idempotence и получаем ошибку из-за таски переназначения сервисного пользователя на сертификатах, указываем везде сервисного пользователя в [`tasks/certs.yml`](./roles/opensearch/tasks/certs.yml).
+
+#### Тестовый сценарий 0. Сервис работает

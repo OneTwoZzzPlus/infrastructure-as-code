@@ -57,6 +57,9 @@
         state: absent
   when: not ansible_check_mode
 
+- name: Генерация сертификатов
+  ansible.builtin.import_tasks: certs.yml
+
 - name: Конфигурация OpenSearch
   block:
     - name: Установка переменных окружения OpenSearch
@@ -103,8 +106,12 @@
         owner: "{{ _opensearch_service_user }}"
         group: "{{ _opensearch_service_group }}"
         mode: "0640"
-        force: false
+        force: true
       notify: Перезапуск OpenSearch
+      when:
+        - not ansible_check_mode
+        - not _opensearch_install_dir_stat.stat.exists
+      no_log: true
 
     - name: Установка systemd unit OpenSearch
       ansible.builtin.template:

@@ -1,0 +1,53 @@
+---
+ansible:
+  cfg:
+    defaults:
+      roles_path: ${MOLECULE_SCENARIO_DIRECTORY}/../../..
+      host_key_checking: false
+      interpreter_python: auto_silent
+      retry_files_enabled: false
+      vault_password_file: ${HOME}/.vault_pass_iac
+    ssh_connection:
+      pipelining: true
+
+  executor:
+    args:
+      ansible_playbook:
+        - --inventory=${MOLECULE_SCENARIO_DIRECTORY}/inventory.yml
+
+  playbooks:
+    create: create.yml
+    destroy: destroy.yml
+    prepare: prepare.yml
+    converge: converge.yml
+    verify: verify.yml
+
+scenario:
+  create_sequence:
+    - create
+    - prepare
+
+  converge_sequence:
+    - create
+    - prepare
+    - converge
+
+  destroy_sequence:
+    - destroy
+
+  test_sequence:
+    - destroy
+    - syntax
+    - create
+    - prepare
+    - converge
+    - idempotence
+    # - verify
+    - destroy
+
+verifier:
+  name: ansible
+
+dependency:
+  name: galaxy
+  enabled: false

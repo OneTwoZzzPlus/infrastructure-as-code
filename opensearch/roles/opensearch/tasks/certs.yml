@@ -32,6 +32,9 @@
         basic_constraints_critical: true
         key_usage: ["keyCertSign", "cRLSign"]
         key_usage_critical: true
+        owner: "{{ _opensearch_service_user }}"
+        group: "{{ _opensearch_service_group }}"
+        mode: "0644"
 
     - name: Самоподписанный сертификат корневого CA
       community.crypto.x509_certificate:
@@ -64,6 +67,9 @@
           - "IP:127.0.0.1"
           - "IP:{{ opensearch_network_host }}"
         extended_key_usage: ["serverAuth", "clientAuth"]
+        owner: "{{ _opensearch_service_user }}"
+        group: "{{ _opensearch_service_group }}"
+        mode: "0644"
 
     - name: Сертификат узла, подписанный корневым CA
       community.crypto.x509_certificate:
@@ -95,6 +101,9 @@
           - digitalSignature
         extended_key_usage:
           - clientAuth
+        owner: "{{ _opensearch_service_user }}"
+        group: "{{ _opensearch_service_group }}"
+        mode: "0644"
 
     - name: Сертификат администратора, подписанный Root CA
       community.crypto.x509_certificate:

@@ -1,6 +1,7 @@
 ---
 galaxy_info:
   role_name: opensearch
+  namespace: onetwozzzplus
   author: Ivan Sakulin (OneTwoZzzPlus)
   description: Install and configure OpenSearch and OpenSearch Dashboards on single-node mode
   license: MIT
