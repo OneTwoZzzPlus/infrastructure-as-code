@@ -1,0 +1,18 @@
+---
+- name: Проверка параметров и подготовка ОС
+  ansible.builtin.import_tasks: system.yml
+
+- name: Установка и настройка OpenSearch
+  ansible.builtin.import_tasks: opensearch.yml
+
+- name: Проверка готовности OpenSearch через API
+  ansible.builtin.import_tasks: verify.yml
+
+- name: Настройка системной безопасности OpenSearch
+  ansible.builtin.import_tasks: security.yml
+
+- name: Настройка ролевой модели OpenSearch
+  ansible.builtin.import_tasks: roles.yml
+
+- name: Установка и настройка OpenSearch Dashboards
+  ansible.builtin.import_tasks: dashboards.yml

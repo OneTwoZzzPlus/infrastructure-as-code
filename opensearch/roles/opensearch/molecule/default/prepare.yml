@@ -1,0 +1,30 @@
+---
+- name: Проверка чистого тестового окружения
+  hosts: molecule_opensearch
+  gather_facts: false
+  become: true
+
+  tasks:
+    - name: Ожидание SSH
+      ansible.builtin.wait_for_connection:
+        timeout: 120
+
+    - name: Проверка отсутствия ранее установленного OpenSearch
+      ansible.builtin.stat:
+        path: "{{ item }}"
+      loop:
+        - /opt/opensearch
+        - /opt/opensearch-dashboards
+        - /var/lib/opensearch
+        - /etc/systemd/system/opensearch.service
+        - /etc/systemd/system/opensearch-dashboards.service
+      register: clean_paths
+
+    - name: Подтверждение чистой установки
+      ansible.builtin.assert:
+        that:
+          - not item.stat.exists
+        fail_msg: "На тестовой машине уже существует {{ item.item }}"
+      loop: "{{ clean_paths.results }}"
+      loop_control:
+        label: "{{ item.item }}"

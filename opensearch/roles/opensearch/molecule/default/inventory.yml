@@ -1,0 +1,15 @@
+---
+all:
+  children:
+    molecule_opensearch:
+      hosts:
+        opensearch-molecule:
+          ansible_host: opensearch-molecule
+          ansible_connection: ssh
+          ansible_user: vagrant
+          ansible_ssh_common_args: >-
+            -F {{ (lookup('ansible.builtin.env', 'MOLECULE_EPHEMERAL_DIRECTORY') ~ '/vagrant/ssh_config') | quote }}
+      vars:
+        opensearch_network_host: "127.0.0.1"
+        opensearch_dashboards_server_host: "127.0.0.1"
+        opensearch_api_validate_certs: false

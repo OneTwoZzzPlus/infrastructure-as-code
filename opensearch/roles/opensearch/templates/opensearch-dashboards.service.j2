@@ -1,0 +1,22 @@
+[Unit]
+Description=OpenSearch Dashboards
+Documentation=https://docs.opensearch.org/
+Wants=network-online.target
+After=network-online.target opensearch.service
+Requires=opensearch.service
+
+[Service]
+Type=simple
+User={{ _opensearch_dashboards_user }}
+Group={{ _opensearch_dashboards_group }}
+WorkingDirectory={{ _opensearch_dashboards_current_dir }}
+Environment=HOME=/var/lib/opensearch-dashboards
+ExecStart={{ _opensearch_dashboards_current_dir }}/bin/opensearch-dashboards --config {{ _opensearch_dashboards_config_dir }}/opensearch_dashboards.yml
+Restart=on-failure
+RestartSec=10
+TimeoutStartSec=180
+TimeoutStopSec=60
+LimitNOFILE=65536
+
+[Install]
+WantedBy=multi-user.target

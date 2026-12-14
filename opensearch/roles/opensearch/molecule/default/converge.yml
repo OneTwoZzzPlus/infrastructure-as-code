@@ -1,0 +1,11 @@
+---
+- name: Применение роли OpenSearch
+  hosts: molecule_opensearch
+  become: true
+
+  vars_files:
+    - "{{ playbook_dir }}/../../../../inventory/dev/group_vars/opensearch/vault.yml"
+    - "{{ playbook_dir }}/../../../../inventory/dev/group_vars/opensearch/vars.yml"
+
+  roles:
+    - opensearch

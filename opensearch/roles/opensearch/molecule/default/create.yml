@@ -1,0 +1,51 @@
+---
+- name: Создание временной VM OpenSearch
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    vagrant_dir: "{{ lookup('ansible.builtin.env', 'MOLECULE_EPHEMERAL_DIRECTORY') }}/vagrant"
+
+  tasks:
+    - name: Проверка окружения Molecule
+      ansible.builtin.assert:
+        that:
+          - lookup('ansible.builtin.env', 'MOLECULE_EPHEMERAL_DIRECTORY') | length > 0
+
+    - name: Создание рабочей директории Vagrant
+      ansible.builtin.file:
+        path: "{{ vagrant_dir }}"
+        state: directory
+        mode: "0700"
+
+    - name: Копирование Vagrantfile в локальный кэш
+      ansible.builtin.copy:
+        src: Vagrantfile
+        dest: "{{ vagrant_dir }}/Vagrantfile"
+        mode: "0600"
+
+    - name: Создание VM через Vagrant
+      ansible.builtin.command:
+        argv:
+          [
+            vagrant,
+            up,
+            opensearch-molecule,
+            "--provider=virtualbox",
+            "--no-provision",
+          ]
+        chdir: "{{ vagrant_dir }}"
+      changed_when: true
+
+    - name: Получение конфигурации SSH
+      ansible.builtin.command:
+        argv: [vagrant, ssh-config, opensearch-molecule]
+        chdir: "{{ vagrant_dir }}"
+      register: vagrant_ssh
+      changed_when: false
+
+    - name: Сохранение конфигурации SSH
+      ansible.builtin.copy:
+        content: "{{ vagrant_ssh.stdout }}\n"
+        dest: "{{ vagrant_dir }}/ssh_config"
+        mode: "0600"

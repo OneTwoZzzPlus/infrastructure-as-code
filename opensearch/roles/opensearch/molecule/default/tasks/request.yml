@@ -1,0 +1,24 @@
+---
+- name: "REST {{ request.actor }} — {{ request.method }} {{ request.path }}"
+  ansible.builtin.uri:
+    url: "{{ test_url }}{{ request.path }}"
+    method: "{{ request.method }}"
+    url_username: "{{ test_users[request.actor].username if request.actor != 'anonymous' else omit }}"
+    url_password: "{{ test_users[request.actor].password if request.actor != 'anonymous' else omit }}"
+    force_basic_auth: "{{ request.actor != 'anonymous' }}"
+    body_format: "{{ 'json' if request.body is defined else 'raw' }}"
+    body: "{{ request.body | default(omit) }}"
+  register: api_result
+  failed_when: false
+  changed_when: false
+  no_log: true
+
+- name: "Проверка HTTP — {{ request.actor }} {{ request.method }} {{ request.path }}"
+  ansible.builtin.assert:
+    that:
+      - api_result.status | default(-1) | int in (request.expected if request.expected is sequence else [request.expected])
+    success_msg: "HTTP {{ api_result.status }} — ожидаемый результат"
+    fail_msg: >-
+      Ожидался HTTP {{ request.expected }},
+      получен {{ api_result.status | default(-1) }}.
+      Ответ сервера: {{ api_result.content | default('Нет ответа') }}
