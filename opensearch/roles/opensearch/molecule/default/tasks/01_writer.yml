@@ -1,0 +1,45 @@
+---
+- name: Запись документа в data stream logs
+  ansible.builtin.include_tasks: request.yml
+  vars:
+    request:
+      actor: writer
+      method: POST
+      path: /logs/_doc?refresh=true
+      expected: 201
+      body: "{{ test_document }}"
+
+- name: Проверка результата записи
+  ansible.builtin.assert:
+    that:
+      - api_result.json.result == 'created'
+      - api_result.json._id | length > 0
+      - api_result.json._shards.successful > 0
+
+- name: Сохранение ID записанного документа
+  ansible.builtin.set_fact:
+    test_written_id: "{{ api_result.json._id }}"
+
+- name: Запрет чтения и управления кластером для writer
+  ansible.builtin.include_tasks: request.yml
+  loop:
+    - /logs/_search
+    - /_cluster/health
+  loop_control:
+    loop_var: denied_path
+  vars:
+    request:
+      actor: writer
+      method: GET
+      path: "{{ denied_path }}"
+      expected: 403
+
+- name: Запрет записи в обычный индекс с префиксом logs
+  ansible.builtin.include_tasks: request.yml
+  vars:
+    request:
+      actor: writer
+      method: POST
+      path: "/{{ test_logs_index }}/_doc"
+      expected: 403
+      body: "{{ test_document }}"

@@ -1,0 +1,73 @@
+---
+- name: Получение состояния systemd
+  ansible.builtin.service_facts:
+
+- name: Проверка запуска и автозапуска сервисов
+  ansible.builtin.assert:
+    that:
+      - ansible_facts.services[item].state == 'running'
+      - ansible_facts.services[item].status == 'enabled'
+  loop:
+    - opensearch.service
+    - opensearch-dashboards.service
+
+- name: Проверка запрета анонимного доступа
+  ansible.builtin.include_tasks: request.yml
+  vars:
+    request: {actor: anonymous, method: GET, path: '/', expected: 401}
+
+- name: Получение информации о версии
+  ansible.builtin.include_tasks: request.yml
+  vars:
+    request: {actor: admin, method: GET, path: '/', expected: 200}
+
+- name: Проверка версии и дистрибутива
+  ansible.builtin.assert:
+    that:
+      - api_result.json.version.number == test_version
+      - api_result.json.version.distribution == 'opensearch'
+
+- name: Получение состояния кластера
+  ansible.builtin.include_tasks: request.yml
+  vars:
+    request: {actor: admin, method: GET, path: '/_cluster/health', expected: 200}
+
+- name: Проверка single-node и состояния шарда
+  ansible.builtin.assert:
+    that:
+      - api_result.json.number_of_nodes == 1
+      - api_result.json.number_of_data_nodes == 1
+      - api_result.json.status in ['green', 'yellow']
+      - not api_result.json.timed_out
+      - api_result.json.active_primary_shards > 0
+      - api_result.json.cluster_name == (opensearch_cluster_name | default('opensearch-single-node'))
+    success_msg: "Single-node, health={{ api_result.json.status }}"
+
+- name: Получение шаблона data stream
+  ansible.builtin.include_tasks: request.yml
+  vars:
+    request: {actor: admin, method: GET, path: '/_index_template/logs-data-stream-template', expected: 200}
+
+- name: Проверка шаблона
+  ansible.builtin.assert:
+    that:
+      - "'logs' in api_result.json.index_templates[0].index_template.index_patterns"
+      - api_result.json.index_templates[0].index_template.data_stream is defined
+      - api_result.json.index_templates[0].index_template.template.mappings.properties['@timestamp'].type == 'date'
+
+- name: Получение data stream logs
+  ansible.builtin.include_tasks: request.yml
+  vars:
+    request: {actor: admin, method: GET, path: '/_data_stream/logs', expected: 200}
+
+- name: Проверка data stream
+  ansible.builtin.assert:
+    that:
+      - api_result.json.data_streams[0].name == 'logs'
+      - api_result.json.data_streams[0].indices | length > 0
+
+- name: Проверка доступности порта Dashboards
+  ansible.builtin.wait_for:
+    host: "{{ opensearch_dashboards_server_host | default('127.0.0.1') }}"
+    port: "{{ opensearch_dashboards_server_port | default(5601) }}"
+    timeout: 90

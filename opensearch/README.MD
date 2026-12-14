@@ -1235,11 +1235,9 @@ all:
 Реализуем плейбуки:
 
 - [`create.yml`](./roles/opensearch/molecule/default/create.yml) создание временной VM,
-- [`create.yml`](./roles/opensearch/molecule/default/create.yml) подготовка временной VM,
+- [`prepare.yml`](./roles/opensearch/molecule/default/prepare.yml) подготовка временной VM,
 - [`converge.yml`](./roles/opensearch/molecule/default/converge.yml) установка роли opensearch,
 - [`destroy.yml`](./roles/opensearch/molecule/default/destroy.yml) удаление временной VM.
-
-Автотесты расположим в [`verify.yml`](./roles/opensearch/molecule/default/verify.yml), сами задачи располагаем в [`tasks/`](./roles/opensearch/molecule/default/tasks/).
 
 > Для запуска перейдем в [`roles/opensearch`](./roles/opensearch/) и снесем тут переменную окружения `unset ANSIBLE_CONFIG`.
 
@@ -1260,12 +1258,6 @@ molecule reset        # сбросить окружение
 > Второй запуск выдал варнингов насчет отсутствующих частей: немного изменим [`molecule.yml`](./roles/opensearch/molecule/default/molecule.yml).
 
 ![molecule-matrix](./graphics/molecule-matrix.png)
-
-Наконец, запустим полный цикл работы, пока без автотестов.
-
-```bash
-molecule test
-```
 
 #### Исправление ошибок роли
 
@@ -1298,4 +1290,153 @@ molecule test
 
 После успешного запуска, пробуем idempotence и получаем ошибку из-за таски переназначения сервисного пользователя на сертификатах, указываем везде сервисного пользователя в [`tasks/certs.yml`](./roles/opensearch/tasks/certs.yml).
 
-#### Тестовый сценарий 0. Сервис работает
+#### Тестовые сценарии
+
+Описываем тесты в [`verify.yml`](./roles/opensearch/molecule/default/verify.yml), сами задачи располагаем в [`tasks/`](./roles/opensearch/molecule/default/tasks/).
+
+```yml
+---
+- name: Функциональное тестирование OpenSearch
+  hosts: molecule_opensearch
+  gather_facts: false
+  become: true
+  vars_files:
+      - "{{ playbook_dir }}/../../../../inventory/dev/group_vars/opensearch/vault.yml"
+      - "{{ playbook_dir }}/../../../../inventory/dev/group_vars/opensearch/vars.yml"
+  vars:
+      test_version: "{{ opensearch_version | default('3.8.0') }}"
+      test_url: "{{ opensearch_api_url | default('https://' ~ (opensearch_network_host | default('127.0.0.1')) ~ ':' ~ (opensearch_http_port | default(9200) | string)) }}"
+      test_validate_certs: "{{ opensearch_api_validate_certs | default(true) }}"
+      test_users:
+          admin:
+              username: "{{ opensearch_admin_user | default('admin') }}"
+              password: "{{ opensearch_admin_password }}"
+          writer:
+              username: "{{ opensearch_logs_writer_user | default('logs_writer') }}"
+              password: "{{ opensearch_logs_writer_password }}"
+          reader:
+              username: "{{ opensearch_logs_reader_user | default('logs_reader') }}"
+              password: "{{ opensearch_logs_reader_password }}"
+          cluster:
+              username: "{{ opensearch_cluster_admin_user | default('cluster_admin') }}"
+              password: "{{ opensearch_cluster_admin_password }}"
+      test_logs_index: "logs-molecule-{{ test_id }}"
+      test_other_index: "molecule-private-{{ test_id }}"
+      test_document:
+          "@timestamp": "{{ test_timestamp }}"
+          message: "Molecule {{ test_id }}"
+          molecule_id: "{{ test_id }}"
+  module_defaults:
+      ansible.builtin.uri:
+          validate_certs: "{{ test_validate_certs }}"
+          force_basic_auth: true
+          body_format: json
+          return_content: true
+          follow_redirects: none
+          use_netrc: false
+          timeout: 15
+  tasks:
+      - name: Сценарий 0 — проверка установки
+        ansible.builtin.import_tasks: tasks/00_health.yml
+
+      - name: Уникальный идентификатор тестового запуска
+        ansible.builtin.set_fact:
+            test_id: "{{ lookup('ansible.builtin.password', '/dev/null', length=20, chars=['ascii_lowercase', 'digits']) }}"
+            test_timestamp: "{{ now(utc=true, fmt='%Y-%m-%dT%H:%M:%SZ') }}"
+
+      - name: Проверка ролевой модели
+        block:
+            - name: Создание временных индексов
+              ansible.builtin.include_tasks: tasks/request.yml
+              loop:
+                  - "{{ test_logs_index }}"
+                  - "{{ test_other_index }}"
+              loop_control:
+                  loop_var: fixture_index
+              vars:
+                  request:
+                      actor: admin
+                      method: PUT
+                      path: "/{{ fixture_index }}"
+                      expected: 200
+                      body:
+                          settings:
+                              number_of_shards: 1
+                              number_of_replicas: 0
+
+            - name: Наполнение закрытого индекса контрольным документом
+              ansible.builtin.include_tasks: tasks/request.yml
+              vars:
+                  request:
+                      actor: admin
+                      method: PUT
+                      path: "/{{ test_other_index }}/_create/{{ test_id }}?refresh=true"
+                      expected: 201
+                      body: "{{ test_document }}"
+
+            - name: Сценарий 1 — пользователь записи
+              ansible.builtin.import_tasks: tasks/01_writer.yml
+
+            - name: Сценарий 2 — пользователь чтения
+              ansible.builtin.import_tasks: tasks/02_reader.yml
+
+            - name: Сценарий 3 — администратор кластера
+              ansible.builtin.import_tasks: tasks/03_cluster_admin.yml
+        always:
+            - name: Удаление временных индексов
+              ansible.builtin.include_tasks: tasks/request.yml
+              loop:
+                  - "{{ test_logs_index }}"
+                  - "{{ test_other_index }}"
+              loop_control:
+                  loop_var: fixture_index
+              vars:
+                  request:
+                      actor: admin
+                      method: DELETE
+                      path: "/{{ fixture_index }}"
+                      expected: [200, 404]
+```
+
+Сразу сделаем общую задачу `REST {{ request.actor }} — {{ request.method }} {{ request.path }}` в [`tasks/request.yml`](./roles/opensearch/molecule/default/tasks/request.yml) - обертку для http-запросов.
+
+```yml
+---
+- name: "REST {{ request.actor }} — {{ request.method }} {{ request.path }}"
+  ansible.builtin.uri:
+      url: "{{ test_url }}{{ request.path }}"
+      method: "{{ request.method }}"
+      url_username: "{{ test_users[request.actor].username if request.actor != 'anonymous' else omit }}"
+      url_password: "{{ test_users[request.actor].password if request.actor != 'anonymous' else omit }}"
+      force_basic_auth: "{{ request.actor != 'anonymous' }}"
+      body_format: "{{ 'json' if request.body is defined else 'raw' }}"
+      body: "{{ request.body | default(omit) }}"
+  register: api_result
+  failed_when: false
+  changed_when: false
+  no_log: true
+
+- name: "Проверка HTTP — {{ request.actor }} {{ request.method }} {{ request.path }}"
+  ansible.builtin.assert:
+      that:
+          - api_result.status | default(-1) | int in (request.expected if request.expected is sequence else [request.expected])
+      success_msg: "HTTP {{ api_result.status }} — ожидаемый результат"
+      fail_msg: >-
+          Ожидался HTTP {{ request.expected }},
+          получен {{ api_result.status | default(-1) }}.
+          Ответ сервера: {{ api_result.content | default('Нет ответа') }}
+```
+
+Наконец, запустим полный цикл работы с автотестами.
+
+```bash
+molecule test
+```
+
+![molecule-test](./graphics/molecule-test.png)
+
+### Выводы
+
+В ходе лабораторной работы расширил существующую Ansible-роль настройкой Security Plugin, реализовал ролевую модель с разграничением прав доступа и организовал хранение секретов с помощью Ansible Vault. Освоил Molecule и Vagrant, настроил автоматическое создание и удаление тестового окружения на базе VirtualBox. Реализовал четыре сценария функционального тестирования, проверяющие работоспособность OpenSearch, а также разрешённые и запрещённые действия пользователей через REST API.
+
+Самым полезным оказалось тестирование на чистой машине: оно позволило обнаружить и исправить ошибки в порядке генерации сертификатов, начальной конфигурации пользователей и идемпотентности роли, которые не проявлялись на ранее настроенной VM.
